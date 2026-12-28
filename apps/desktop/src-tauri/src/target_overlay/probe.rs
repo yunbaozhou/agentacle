@@ -40,6 +40,14 @@ impl Probe {
     }
 
     pub async fn locate(&mut self, hwnd: isize) -> io::Result<Option<Composer>> {
+        self.locate_within(hwnd, Duration::from_secs(5)).await
+    }
+
+    async fn locate_within(
+        &mut self,
+        hwnd: isize,
+        limit: Duration,
+    ) -> io::Result<Option<Composer>> {
         let request = format!("{hwnd}\n");
         self.child
             .stdin
@@ -47,7 +55,7 @@ impl Probe {
             .unwrap()
             .write_all(request.as_bytes())
             .await?;
-        let line = timeout(Duration::from_secs(5), self.lines.next_line())
+        let line = timeout(limit, self.lines.next_line())
             .await??
             .ok_or(io::ErrorKind::BrokenPipe)?;
         Ok(parse(&line))
@@ -99,7 +107,10 @@ mod tests {
             }"#,
         })
         .unwrap();
-        assert!(probe.locate(1).await.unwrap().unwrap().running);
+        // The first answer waits for PowerShell to start and compile the
+        // adapter, which takes well over the normal limit on a cold CI runner.
+        let first = probe.locate_within(1, Duration::from_secs(120)).await;
+        assert!(first.unwrap().unwrap().running);
         assert!(!probe.locate(2).await.unwrap().unwrap().running);
         assert!(probe.locate(3).await.unwrap().is_none());
     }
