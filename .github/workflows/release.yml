@@ -81,10 +81,10 @@ jobs:
             AI 编程助手运行时管理器
 
             ### 下载
-            - **Windows:** Agentacle_x64-setup.exe (NSIS)
-            - **macOS Apple Silicon:** Agentacle_aarch64.dmg
-            - **macOS Intel:** Agentacle_x64.dmg
-            - **Linux:** Agentacle_amd64.AppImage / Agentacle_amd64.deb
+            - **Windows:** `*_x64-setup.exe` (NSIS)
+            - **macOS Apple Silicon:** `*_aarch64.dmg`
+            - **macOS Intel:** `*_x64.dmg`
+            - **Linux:** `*_amd64.AppImage` / `*_amd64.deb`
           projectPath: apps/desktop
           releaseDraft: true
           prerelease: false

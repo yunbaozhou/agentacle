@@ -11,7 +11,7 @@
 
 ### Windows
 
-1. 从 [Releases 页面](https://github.com/yunbaozhou/agentacle/releases/latest) 下载 `Agentacle_x64-setup.exe`
+1. 从 [Releases 页面](https://github.com/yunbaozhou/agentacle/releases/latest) 下载 `Agentacle_1.0.0_x64-setup.exe`
 2. 双击运行安装程序
 3. 安装完成后，Agentacle 会自动启动
 
@@ -20,8 +20,8 @@
 ### macOS
 
 1. 下载对应架构的 DMG 文件：
-   - Apple Silicon (M1/M2/M3): `Agentacle_aarch64.dmg`
-   - Intel: `Agentacle_x64.dmg`
+   - Apple Silicon (M1/M2/M3): `Agentacle_1.0.0_aarch64.dmg`
+   - Intel: `Agentacle_1.0.0_x64.dmg`
 2. 双击 DMG，将 Agentacle 拖入 Applications
 3. 首次打开：「系统设置 → 隐私与安全性 → 仍要打开」
 
@@ -29,11 +29,11 @@
 
 ```bash
 # AppImage
-chmod +x Agentacle_amd64.AppImage
-./Agentacle_amd64.AppImage
+chmod +x Agentacle_1.0.0_amd64.AppImage
+./Agentacle_1.0.0_amd64.AppImage
 
 # Debian/Ubuntu
-sudo dpkg -i agentacle_amd64.deb
+sudo dpkg -i Agentacle_1.0.0_amd64.deb
 agentacle
 ```
 

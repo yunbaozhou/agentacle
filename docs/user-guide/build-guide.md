@@ -192,14 +192,14 @@ cargo build --release -p agentacle-cli --target x86_64-pc-windows-msvc
 ```
 bundle/
 ├── nsis/
-│   └── Agentacle_x64-setup.exe      # Windows NSIS 安装器
+│   └── Agentacle_1.0.0_x64-setup.exe      # Windows NSIS 安装器
 ├── dmg/
-│   ├── Agentacle_aarch64.dmg         # macOS Apple Silicon
-│   └── Agentacle_x64.dmg            # macOS Intel
+│   ├── Agentacle_1.0.0_aarch64.dmg         # macOS Apple Silicon
+│   └── Agentacle_1.0.0_x64.dmg            # macOS Intel
 ├── appimage/
-│   └── Agentacle_amd64.AppImage      # Linux AppImage
+│   └── Agentacle_1.0.0_amd64.AppImage      # Linux AppImage
 └── deb/
-    └── Agentacle_amd64.deb           # Linux Debian 包
+    └── Agentacle_1.0.0_amd64.deb           # Linux Debian 包
 ```
 
 ---
@@ -259,7 +259,7 @@ NSIS 安装器会在安装时将 `agt.exe` 复制到 `%USERPROFILE%\.agentacle\b
 
 ### Windows NSIS 安装器
 
-- **文件名**: `Agentacle_x64-setup.exe`
+- **文件名**: `Agentacle_1.0.0_x64-setup.exe`
 - **安装位置**: `%LOCALAPPDATA%\Agentacle\`（应用本体）
 - **CLI 位置**: `%USERPROFILE%\.agentacle\bin\`（agt.exe + shell shims）
 - **数据位置**: `%APPDATA%\Agentacle\`（数据库、配置、密钥）
@@ -273,24 +273,24 @@ NSIS 安装器会在安装时将 `agt.exe` 复制到 `%USERPROFILE%\.agentacle\b
 
 ### macOS DMG
 
-- **文件名**: `Agentacle_aarch64.dmg`（Apple Silicon）或 `Agentacle_x64.dmg`（Intel）
+- **文件名**: `Agentacle_1.0.0_aarch64.dmg`（Apple Silicon）或 `Agentacle_1.0.0_x64.dmg`（Intel）
 - **安装方式**: 拖拽到 Applications 文件夹
 
 ### Linux AppImage
 
-- **文件名**: `Agentacle_amd64.AppImage`
+- **文件名**: `Agentacle_1.0.0_amd64.AppImage`
 - **使用方式**:
   ```bash
-  chmod +x Agentacle_amd64.AppImage
-  ./Agentacle_amd64.AppImage
+  chmod +x Agentacle_1.0.0_amd64.AppImage
+  ./Agentacle_1.0.0_amd64.AppImage
   ```
 
 ### Linux deb
 
-- **文件名**: `Agentacle_amd64.deb`
+- **文件名**: `Agentacle_1.0.0_amd64.deb`
 - **安装方式**:
   ```bash
-  sudo dpkg -i Agentacle_amd64.deb
+  sudo dpkg -i Agentacle_1.0.0_amd64.deb
   ```
 
 ---

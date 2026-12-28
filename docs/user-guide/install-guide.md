@@ -17,6 +17,8 @@
 
 ---
 
+> 本文中的文件名和下载链接以 `1.0.0` 为例，安装其他版本时请把其中的版本号换成对应版本。最新版本见 [Releases 页面](https://github.com/yunbaozhou/agentacle/releases/latest)。
+
 ## 系统要求
 
 | 平台 | 最低要求 |
@@ -39,7 +41,7 @@
 
 从 [GitHub Releases](https://github.com/yunbaozhou/agentacle/releases) 下载安装包。请只从本仓库的 Releases 页面获取，不要使用来源不明的安装包。
 
-文件名为 `Agentacle_x64-setup.exe`。
+文件名为 `Agentacle_1.0.0_x64-setup.exe`。
 
 #### 2. 运行安装器
 
@@ -52,7 +54,7 @@
 >
 > 如果浏览器下载时提示「此文件可能有害」或「无法验证发布者」，选择 **「保留」** 或 **「仍然保留」** 即可。
 
-1. 双击 `Agentacle_x64-setup.exe`
+1. 双击 `Agentacle_1.0.0_x64-setup.exe`
 2. 选择安装语言（中文 / 英文）
 3. 选择安装路径（默认 `%LOCALAPPDATA%\Agentacle\`）
 4. 点击「安装」
@@ -118,8 +120,8 @@ where codex     # 应指向 ~\.agentacle\bin\codex.cmd
 
 #### 1. 下载 DMG
 
-- Apple Silicon (M1/M2/M3/M4): `Agentacle_aarch64.dmg`
-- Intel Mac: `Agentacle_x64.dmg`
+- Apple Silicon (M1/M2/M3/M4): `Agentacle_1.0.0_aarch64.dmg`
+- Intel Mac: `Agentacle_1.0.0_x64.dmg`
 
 #### 2. 安装
 
@@ -147,16 +149,16 @@ cp /Applications/Agentacle.app/Contents/Resources/binaries/agt \
 
 ```bash
 # 1. 下载 AppImage
-wget https://github.com/yunbaozhou/agentacle/releases/latest/download/Agentacle_amd64.AppImage
+wget https://github.com/yunbaozhou/agentacle/releases/download/v1.0.0/Agentacle_1.0.0_amd64.AppImage
 
 # 2. 添加执行权限
-chmod +x Agentacle_amd64.AppImage
+chmod +x Agentacle_1.0.0_amd64.AppImage
 
 # 3. 运行
-./Agentacle_amd64.AppImage
+./Agentacle_1.0.0_amd64.AppImage
 
 # 可选：移到 PATH 中的目录
-sudo mv Agentacle_amd64.AppImage /usr/local/bin/agentacle
+sudo mv Agentacle_1.0.0_amd64.AppImage /usr/local/bin/agentacle
 agentacle
 ```
 
@@ -164,10 +166,10 @@ agentacle
 
 ```bash
 # 1. 下载 deb 包
-wget https://github.com/yunbaozhou/agentacle/releases/latest/download/Agentacle_amd64.deb
+wget https://github.com/yunbaozhou/agentacle/releases/download/v1.0.0/Agentacle_1.0.0_amd64.deb
 
 # 2. 安装
-sudo dpkg -i Agentacle_amd64.deb
+sudo dpkg -i Agentacle_1.0.0_amd64.deb
 
 # 如果依赖缺失，修复依赖
 sudo apt --fix-broken install
@@ -267,7 +269,7 @@ rm -rf ~/Library/Caches/dev.agentacle.desktop
 
 ```bash
 # AppImage: 直接删除文件
-rm Agentacle_amd64.AppImage
+rm Agentacle_1.0.0_amd64.AppImage
 
 # deb: 使用 dpkg 卸载
 sudo dpkg -r agentacle
@@ -296,11 +298,11 @@ rm -rf ~/.local/share/Agentacle
 
 ```bash
 # AppImage: 下载新版替换旧文件
-wget -O Agentacle_amd64.AppImage <新版下载链接>
-chmod +x Agentacle_amd64.AppImage
+wget -O Agentacle_1.0.0_amd64.AppImage <新版下载链接>
+chmod +x Agentacle_1.0.0_amd64.AppImage
 
 # deb: 直接安装新版
-sudo dpkg -i Agentacle_amd64.deb
+sudo dpkg -i Agentacle_1.0.0_amd64.deb
 ```
 
 ### 升级注意事项

@@ -70,14 +70,14 @@ Claude Code / Codex CLI / Gemini CLI / IDE 插件
 
 Windows 是主要平台；macOS 和 Linux 安装包由同一条发布流水线产出。
 
-**预构建安装包**随每个 [GitHub Release](https://github.com/yunbaozhou/agentacle/releases) 发布：
+**预构建安装包**随每个 [GitHub Release](https://github.com/yunbaozhou/agentacle/releases) 发布（`<version>` 为版本号，例如 `1.0.0`）：
 
 | 平台 | 文件 |
 |---|---|
-| Windows x64 | `Agentacle_x64-setup.exe` |
-| macOS Apple Silicon | `Agentacle_aarch64.dmg` |
-| macOS Intel | `Agentacle_x64.dmg` |
-| Linux | `Agentacle_amd64.AppImage`、`Agentacle_amd64.deb` |
+| Windows x64 | `Agentacle_<version>_x64-setup.exe` |
+| macOS Apple Silicon | `Agentacle_<version>_aarch64.dmg` |
+| macOS Intel | `Agentacle_<version>_x64.dmg` |
+| Linux | `Agentacle_<version>_amd64.AppImage`、`Agentacle_<version>_amd64.deb` |
 
 安装包暂未做代码签名，首次启动时 Windows SmartScreen 和 macOS Gatekeeper 会要求确认。详细步骤见[安装指南](../user-guide/install-guide.md)。
 

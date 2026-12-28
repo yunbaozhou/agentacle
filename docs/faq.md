@@ -54,8 +54,8 @@ sudo spctl --master-enable
 ### Linux: AppImage 无法运行
 
 ```bash
-chmod +x Agentacle_amd64.AppImage
-./Agentacle_amd64.AppImage
+chmod +x Agentacle_1.0.0_amd64.AppImage
+./Agentacle_1.0.0_amd64.AppImage
 ```
 
 如果报缺少依赖：

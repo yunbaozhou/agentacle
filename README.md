@@ -70,14 +70,14 @@ Details and limitations: [docs/supported-agents.md](docs/supported-agents.md).
 
 Windows is the primary platform; macOS and Linux builds are produced by the same release pipeline.
 
-**Pre-built installers** are attached to each [GitHub release](https://github.com/yunbaozhou/agentacle/releases):
+**Pre-built installers** are attached to each [GitHub release](https://github.com/yunbaozhou/agentacle/releases) (`<version>` is the release number, for example `1.0.0`):
 
 | Platform | File |
 |---|---|
-| Windows x64 | `Agentacle_x64-setup.exe` |
-| macOS Apple Silicon | `Agentacle_aarch64.dmg` |
-| macOS Intel | `Agentacle_x64.dmg` |
-| Linux | `Agentacle_amd64.AppImage`, `Agentacle_amd64.deb` |
+| Windows x64 | `Agentacle_<version>_x64-setup.exe` |
+| macOS Apple Silicon | `Agentacle_<version>_aarch64.dmg` |
+| macOS Intel | `Agentacle_<version>_x64.dmg` |
+| Linux | `Agentacle_<version>_amd64.AppImage`, `Agentacle_<version>_amd64.deb` |
 
 The installers are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch. Step-by-step instructions: [install guide](docs/user-guide/install-guide.md).
 
