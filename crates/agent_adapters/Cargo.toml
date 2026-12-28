@@ -1,0 +1,24 @@
+[package]
+name = "agentacle-agent-adapters"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_agent_adapters"
+path = "src/lib.rs"
+
+[dependencies]
+agentacle-agent-registry = { path = "../agent_registry" }
+agentacle-backup-manager = { path = "../backup_manager" }
+agentacle-config-manager = { path = "../config_manager" }
+agentacle-core = { path = "../core" }
+async-trait.workspace = true
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+tempfile.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+tokio.workspace = true

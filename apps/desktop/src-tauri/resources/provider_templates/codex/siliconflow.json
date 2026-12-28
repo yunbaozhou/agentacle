@@ -1,0 +1,17 @@
+{
+  "id": "codex-siliconflow",
+  "agentId": "codex",
+  "name": "硅基流动 SiliconFlow",
+  "logo": "siliconflow",
+  "website": "https://siliconflow.cn",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.siliconflow.cn/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "MiniMax M2.7", "modelName": "Pro/MiniMaxAI/MiniMax-M2.7" }
+  ]
+}

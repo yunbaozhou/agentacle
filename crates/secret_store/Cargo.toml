@@ -1,0 +1,45 @@
+[package]
+name = "agentacle-secret-store"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_secret_store"
+path = "src/lib.rs"
+
+[features]
+default = ["keyring-store"]
+keyring-store = ["dep:keyring"]
+
+[dependencies]
+agentacle-core = { path = "../core" }
+aes-gcm = "0.10"
+async-trait.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+dirs.workspace = true
+# `keyring` v3 ships no OS backend unless a platform feature is enabled; without
+# one it silently degrades to an in-memory mock that claims success but never
+# persists. We must enable a real backend per target.
+keyring = { version = "3", optional = true }
+rand = "0.8"
+rusqlite.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", optional = true, features = [
+  "linux-native-sync-persistent",
+  "crypto-rust",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

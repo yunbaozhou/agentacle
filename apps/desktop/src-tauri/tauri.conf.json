@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Agentacle",
+  "version": "1.0.0",
+  "identifier": "dev.agentacle.desktop",
+  "build": {
+    "beforeDevCommand": "node scripts/start-vite.mjs",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1424",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Agentacle",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 960,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "devCsp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: http: https: ipc: http://ipc.localhost asset: http://asset.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "appimage",
+      "deb",
+      "dmg"
+    ],
+    "publisher": "Agentacle Team",
+    "shortDescription": "AI 编码智能体运行时管理平台",
+    "longDescription": "Agentacle 统一管理 Claude Code 等 AI 编码智能体的 Provider、模型、Runtime 和 API Key，通过本地网关实现透明代理。",
+    "category": "DeveloperTool",
+    "copyright": "Copyright © 2026 Agentacle Contributors",
+    "icon": [
+      "icons/v6-coral/32x32.png",
+      "icons/v6-coral/128x128.png",
+      "icons/v6-coral/128x128@2x.png",
+      "icons/v6-coral/icon.icns",
+      "icons/v6-coral/icon.ico"
+    ],
+    "resources": [
+      "resources/binaries/agt*",
+      "resources/provider_templates/**/*",
+      "resources/scripts/**/*"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    }
+  }
+}

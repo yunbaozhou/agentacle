@@ -1,0 +1,19 @@
+{
+  "id": "claude-deepseek",
+  "agentId": "claude",
+  "name": "DeepSeek",
+  "logo": "deepseek",
+  "website": "https://platform.deepseek.com",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.deepseek.com/anthropic",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "DeepSeek V4 Pro", "modelName": "deepseek-v4-pro" },
+    { "displayName": "DeepSeek V4 Flash", "modelName": "deepseek-v4-flash" }
+  ],
+  "responsesApi": "chat-completions"
+}

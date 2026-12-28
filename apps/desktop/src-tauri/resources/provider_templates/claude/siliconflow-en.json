@@ -1,0 +1,18 @@
+{
+  "id": "claude-siliconflow-en",
+  "agentId": "claude",
+  "name": "硅基流动（SiliconFlow）en",
+  "logo": "siliconflow",
+  "website": "https://siliconflow.cn",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.siliconflow.com/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "MiniMax M2.7", "modelName": "MiniMaxAI/MiniMax-M2.7" }
+  ],
+  "responsesApi": "chat-completions"
+}

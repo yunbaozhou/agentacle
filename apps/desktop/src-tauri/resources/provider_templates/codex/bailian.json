@@ -1,0 +1,21 @@
+{
+  "id": "codex-bailian",
+  "agentId": "codex",
+  "name": "百炼（BaiLian）",
+  "logo": "bailian",
+  "website": "https://bailian.console.aliyun.com",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "Qwen3.7 Max", "modelName": "qwen3.7-max" },
+    { "displayName": "Qwen3.7 Plus", "modelName": "qwen3.7-plus" },
+    { "displayName": "GLM 5.2", "modelName": "glm-5.2" },
+    { "displayName": "DeepSeek V4 Pro", "modelName": "deepseek-v4-pro" },
+    { "displayName": "DeepSeek V4 Flash", "modelName": "deepseek-v4-flash" }
+  ]
+}

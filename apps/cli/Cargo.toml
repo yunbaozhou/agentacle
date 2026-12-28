@@ -1,0 +1,40 @@
+[package]
+name = "agentacle-cli"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "agt"
+path = "src/bin/agt.rs"
+
+[[bin]]
+name = "agentacle"
+path = "src/bin/agentacle.rs"
+
+[dependencies]
+agentacle-agent-registry = { path = "../../crates/agent_registry" }
+agentacle-core = { path = "../../crates/core" }
+agentacle-secret-store = { path = "../../crates/secret_store" }
+agentacle-store = { path = "../../crates/store" }
+agentacle-takeover = { path = "../../crates/takeover" }
+agentacle-template = { path = "../../crates/template" }
+agentacle-gateway = { path = "../../crates/gateway" }
+agentacle-session-bridge = { path = "../../crates/session_bridge" }
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+clap = { version = "4", features = ["derive"] }
+dirs.workspace = true
+inquire = "0.7"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "signal", "net", "sync", "time"] }
+unicode-width = "0.2"
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

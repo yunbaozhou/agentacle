@@ -1,0 +1,63 @@
+.rv {font-size:13px;font-variant-numeric:tabular-nums}
+.rv .rd-panel {margin:14px 0;padding:16px}
+.rv .rd-heading {margin-bottom:10px}
+.rv h3 {font-weight:600;font-size:14px}
+.rv-note,.rv small,.rv-summary span {font-size:12px;color:hsl(var(--muted-foreground));font-weight:400}
+.rv-action,.rv-switch button {display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid hsl(var(--border));border-radius:6px;padding:5px 10px;min-height:30px;font-size:12px;background:hsl(var(--card))}
+.rv-action:disabled {opacity:.55}
+.rv-action:hover,.rv-switch button[aria-pressed=true],.rv-switch button:hover {color:hsl(var(--primary));background:hsl(var(--primary)/.07);border-color:hsl(var(--primary)/.3)}
+.rv-switch,.rv-line {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rv-line {justify-content:space-between;gap:10px}
+.rv-tools {gap:6px}
+.rv-tools select {max-width:190px}
+.rv-tools :is(input,select) {height:32px;padding:5px 7px;font-size:12px}
+.rv .rv-summary {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0}
+.rv-summary button {text-align:left;padding:14px 18px;display:flex;flex-direction:column;gap:4px;border-right:1px solid hsl(var(--border));overflow-wrap:anywhere}
+.rv-summary button:last-child {border-right:0}
+.rv-summary strong,.rv-summary strong span:not(.inline-flex) {font-size:20px;font-weight:600;color:inherit}
+.rv-summary button:hover,.rv-row:hover,.rv-table tbody tr:hover {background:hsl(var(--primary)/.045)}
+.rv-row {display:flex;gap:16px;align-items:center;padding:10px 4px;width:100%;text-align:left;border-bottom:1px solid hsl(var(--border)/.65)}
+.rv-row:last-child {border:0}
+.rv-row>strong {margin-left:auto;white-space:nowrap}
+.rv-table {width:100%;white-space:nowrap;text-align:right;font-size:12px}
+.rv-table :is(td,th) {padding:10px 8px;border-bottom:1px solid hsl(var(--border)/.7);vertical-align:top}
+.rv-table th {font-weight:500;color:hsl(var(--muted-foreground))}
+.rv-table :is(th,td):first-child {text-align:left;padding-left:2px}
+.rv-table button,.rv-link {color:hsl(var(--primary));text-align:left}
+.rv-table button:hover,.rv-link:hover {text-decoration:underline}
+.rv-table td small {display:block;max-width:215px;white-space:normal;overflow-wrap:anywhere}
+.rv-track {height:6px;background:hsl(var(--muted));overflow:hidden;border-radius:3px;flex:1}
+.rv-track i {display:block;height:100%;background:hsl(var(--primary)/.75)}
+.rv-cols {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.rv-cols>.rd-panel {margin:0}
+.rv dl,.rv-drawer dl {display:grid;grid-template-columns: minmax(100px,30%) 1fr;gap:10px;font-size:13px;overflow-wrap:anywhere}
+.rv dt,.rv-drawer dt {color:hsl(var(--muted-foreground))}
+.rv-drawer h3 {font-weight:600;font-size:14px;padding-top:14px;border-top:1px solid hsl(var(--border))}
+@container (max-width:850px) {
+  .rv .rv-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rv-cols {grid-template-columns:1fr}
+  .rv-summary button {padding:10px 12px}
+}
+
+.rv {position:relative}
+.rv-price {position:absolute;right:0;top:48px}
+.rv-tools {gap:8px}
+.rv-tools select {max-width:165px}
+.rv-tools input[type=search] {margin-left:auto;max-width:260px}
+.rv-tools .rv-active,.rv-action[aria-expanded=true] {color:hsl(var(--primary));border-color:hsl(var(--primary)/.4)}
+.rv-switch button[aria-pressed=true] {background:hsl(var(--primary));color:hsl(var(--primary-foreground));border-color:transparent}
+.rv .rv-tag {display:inline-block!important;padding:1px 5px;background:hsl(var(--muted));border-radius:4px;font-size:11px;margin-right:6px;vertical-align:middle}
+.rv-session summary {display:grid;grid-template-columns:1fr auto;gap:4px 12px;cursor:pointer;white-space:normal;overflow-wrap:anywhere;padding:4px}
+.rv-session summary>span {font-weight:600;color:hsl(var(--primary))}
+.rv-session summary>span:before {content:"›";display:inline-block;margin-right:8px}
+.rv-session[open] summary>span:before {transform:rotate(90deg)}
+.rv-session summary>strong {grid-column:2;grid-row:1 / 3;align-self:center;text-align:right}
+.rv-session summary>small {max-width:none;padding-left:12px}
+.rv-table td small.truncate {white-space:nowrap}
+.rv .rv-row:disabled {color:hsl(var(--muted-foreground));cursor:default}
+.rv-table td:has(>.rv-session) {white-space:normal}
+.rv .rv-summary button:hover {box-shadow:inset 0 -2px hsl(var(--primary))}
+@container (max-width:760px) {
+  .rv-price {position:static;text-align:right}
+  .rv-tools input[type=search] {margin-left:0}
+}

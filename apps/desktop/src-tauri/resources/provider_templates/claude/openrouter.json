@@ -1,0 +1,20 @@
+{
+  "id": "claude-openrouter",
+  "agentId": "claude",
+  "name": "OpenRouter",
+  "logo": "openrouter",
+  "website": "https://openrouter.ai",
+  "providerType": "openrouter",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://openrouter.ai/api/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "Claude Sonnet 4.6", "modelName": "anthropic/claude-sonnet-4.6" },
+    { "displayName": "Claude Opus 4.8", "modelName": "anthropic/claude-opus-4.8" },
+    { "displayName": "Claude Haiku 4.5", "modelName": "anthropic/claude-haiku-4.5" }
+  ],
+  "responsesApi": "chat-completions"
+}

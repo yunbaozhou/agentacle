@@ -1,0 +1,14 @@
+{
+  "id": "claude-custom",
+  "agentId": "claude",
+  "name": "自定义",
+  "logo": "custom",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "endpoint",
+  "modelDiscoveryPath": "/models",
+  "presetModels": []
+}

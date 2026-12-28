@@ -1,0 +1,17 @@
+{
+  "id": "codex-kimi",
+  "agentId": "codex",
+  "name": "Kimi",
+  "logo": "kimi",
+  "website": "https://platform.moonshot.cn/console",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.moonshot.cn/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "Kimi K2.7 Code", "modelName": "kimi-k2.7-code" }
+  ]
+}

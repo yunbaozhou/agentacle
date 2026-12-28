@@ -1,0 +1,19 @@
+{
+  "id": "claude-volcengine",
+  "agentId": "claude",
+  "name": "火山方舟",
+  "logo": "volcengine",
+  "website": "https://www.volcengine.com/product/ark",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "DeepSeek V3", "modelName": "deepseek-v3-250324" },
+    { "displayName": "DeepSeek R1", "modelName": "deepseek-r1-250528" }
+  ],
+  "responsesApi": "chat-completions"
+}

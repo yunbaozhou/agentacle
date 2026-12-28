@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci --prefix apps/desktop
+      - name: Check chat running animation
+        run: node --test apps/desktop/scripts/session-runner.test.mjs
+      # `npm exec` runs in the current directory, not in --prefix: without
+      # -p, tsc finds no tsconfig, prints its help and fails.
+      - name: Type check
+        run: npm --prefix apps/desktop exec -- tsc --noEmit -p apps/desktop
+      - name: Build
+        run: npm --prefix apps/desktop run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: apps/desktop/dist
+
+  rust:
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows is the primary target; Linux keeps the unix code paths honest.
+        platform: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      # tauri::generate_context! needs the built frontend to exist.
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: apps/desktop/dist
+      # The desktop bundle config globs resources/binaries/agt*, so the CLI
+      # has to exist before the desktop crate can build.
+      - name: Stage CLI binary
+        shell: bash
+        run: |
+          cargo build -p agentacle-cli --bin agt
+          mkdir -p apps/desktop/src-tauri/resources/binaries
+          EXT=""
+          if [ "${{ runner.os }}" = "Windows" ]; then EXT=".exe"; fi
+          cp "target/debug/agt${EXT}" "apps/desktop/src-tauri/resources/binaries/agt${EXT}"
+      - name: Test workspace
+        run: cargo test --workspace --no-fail-fast

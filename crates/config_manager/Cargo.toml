@@ -1,0 +1,19 @@
+[package]
+name = "agentacle-config-manager"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_config_manager"
+path = "src/lib.rs"
+
+[dependencies]
+agentacle-backup-manager = { path = "../backup_manager" }
+agentacle-core = { path = "../core" }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

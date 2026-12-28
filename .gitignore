@@ -1,0 +1,31 @@
+target/
+node_modules/
+dist/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+*.db
+*.sqlite
+*.sqlite3
+.agentacle/
+# Sidecar binaries (built per-platform by CI)
+apps/desktop/src-tauri/binaries/
+# CLI sidecar binaries bundled via bundle.resources — also built by CI
+apps/desktop/src-tauri/resources/binaries/
+# Dev port file written by scripts/dev.mjs
+apps/desktop/.devport
+# Tauri icons: only track the 5 referenced by tauri.conf.json bundle.icon
+# (32x32.png, 128x128.png, 128x128@2x.png, icon.icns, icon.ico).
+# The rest are regenerated on demand by `npx @tauri-apps/cli icon` and are
+# unused for our targets (nsis/appimage/deb/dmg — no iOS/Android/MSIX).
+apps/desktop/src-tauri/icons/ios/
+apps/desktop/src-tauri/icons/android/
+apps/desktop/src-tauri/icons/Square*.png
+apps/desktop/src-tauri/icons/StoreLogo.png
+apps/desktop/src-tauri/icons/64x64.png
+apps/desktop/src-tauri/icons/icon.png
+apps/desktop/src-tauri/icons/icon-source.png

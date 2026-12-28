@@ -1,0 +1,21 @@
+[package]
+name = "agentacle-template"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_template"
+path = "src/lib.rs"
+
+[dependencies]
+agentacle-core = { path = "../core" }
+agentacle-store = { path = "../store" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+agentacle-secret-store = { path = "../secret_store", default-features = false }
+tempfile.workspace = true
+tokio.workspace = true

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "workbuddy",
+  "description": "Allow only the main window to apply WorkBuddy models.",
+  "windows": ["main"],
+  "permissions": ["apply-workbuddy-models"]
+}

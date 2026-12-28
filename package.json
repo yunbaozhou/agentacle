@@ -1,0 +1,16 @@
+{
+  "name": "agentacle-workspace",
+  "private": true,
+  "version": "1.0.0",
+  "description": "One control center for your AI coding agents.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yunbaozhou/agentacle.git"
+  },
+  "scripts": {
+    "desktop:dev": "npm --prefix apps/desktop run dev",
+    "desktop:build": "npm --prefix apps/desktop run tauri -- build",
+    "desktop:tauri": "npm --prefix apps/desktop run tauri"
+  }
+}

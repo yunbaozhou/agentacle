@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "open-chat",
+  "description": "Open the conversation window from the workbench or monitor.",
+  "windows": ["main", "monitor_widget"],
+  "permissions": ["open-chat"]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "claude-minimax-en",
+  "agentId": "claude",
+  "name": "MiniMax en",
+  "logo": "minimax",
+  "website": "https://platform.minimax.io",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.minimax.io/anthropic",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "MiniMax M2.7", "modelName": "MiniMax-M2.7" }
+  ],
+  "responsesApi": "chat-completions"
+}

@@ -1,0 +1,402 @@
+[[permission]]
+identifier = "scan-agents"
+description = "Allow the main window to scan supported local agent configuration markers."
+commands.allow = ["scan_agents"]
+
+[[permission]]
+identifier = "app-status"
+description = "Allow the main window to read Agentacle local status."
+commands.allow = ["app_status"]
+
+[[permission]]
+identifier = "export-data"
+description = "Save a versioned local runtime snapshot without credentials."
+commands.allow = ["export_data"]
+
+[[permission]]
+identifier = "import-data"
+description = "List and restore local configuration snapshots."
+commands.allow = ["import_data", "snapshots"]
+
+[[permission]]
+identifier = "reveal-in-folder"
+description = "Allow the main window to reveal a file in the system file manager."
+commands.allow = ["reveal_in_folder"]
+
+[[permission]]
+identifier = "list-agents"
+description = "Allow the main window to list V2 agents."
+commands.allow = ["list_agents"]
+
+[[permission]]
+identifier = "list-provider-templates"
+description = "Allow the main window to list provider templates for an agent."
+commands.allow = ["list_provider_templates"]
+
+[[permission]]
+identifier = "create-provider-instance"
+description = "Allow the main window to create a provider instance, storing its key by reference."
+commands.allow = ["create_provider_instance"]
+
+[[permission]]
+identifier = "update-provider-instance"
+description = "Allow the main window to update a provider instance."
+commands.allow = ["update_provider_instance"]
+
+[[permission]]
+identifier = "delete-provider-instance"
+description = "Allow the main window to delete a provider instance and its models."
+commands.allow = ["delete_provider_instance"]
+
+[[permission]]
+identifier = "list-provider-instances"
+description = "Allow the main window to list provider instances for an agent."
+commands.allow = ["list_provider_instances"]
+
+[[permission]]
+identifier = "list-all-provider-instances"
+description = "Allow the main window to list every provider instance across all agents (overview panel)."
+commands.allow = ["list_all_provider_instances"]
+
+[[permission]]
+identifier = "get-provider-secret-preview"
+description = "Allow the main window to read a masked provider secret preview without exposing the full value."
+commands.allow = ["get_provider_secret_preview"]
+
+[[permission]]
+identifier = "reveal-provider-key"
+description = "Reveal one saved provider key on demand in the main window."
+commands.allow = ["reveal_provider_key"]
+
+[[permission]]
+identifier = "add-model"
+description = "Allow the main window to add a model to a provider instance."
+commands.allow = ["add_model"]
+
+[[permission]]
+identifier = "list-models"
+description = "Allow the main window to list models for a provider instance."
+commands.allow = ["list_models"]
+
+[[permission]]
+identifier = "delete-model"
+description = "Allow the main window to delete a model."
+commands.allow = ["delete_model"]
+
+[[permission]]
+identifier = "discover-models"
+description = "Allow the main window to discover models from a provider instance's /models endpoint."
+commands.allow = ["discover_models"]
+
+[[permission]]
+identifier = "probe-models"
+description = "Allow the main window to statelessly probe a provider's /models endpoint before saving (no instance persisted)."
+commands.allow = ["probe_models"]
+
+[[permission]]
+identifier = "set-models"
+description = "Allow the main window to replace the full model set of a provider instance in one call."
+commands.allow = ["set_models"]
+
+[[permission]]
+identifier = "apply-workbuddy-models"
+description = "Apply saved WorkBuddy models to the local models.json with a backup."
+commands.allow = ["apply_workbuddy_models"]
+
+[[permission]]
+identifier = "get-provider-headers-preview"
+description = "Allow the main window to read a masked preview of a provider instance's extra request headers."
+commands.allow = ["get_provider_headers_preview"]
+
+[[permission]]
+identifier = "create-runtime"
+description = "Allow the main window to create a runtime."
+commands.allow = ["create_runtime"]
+
+[[permission]]
+identifier = "update-runtime"
+description = "Allow the main window to update a runtime."
+commands.allow = ["update_runtime"]
+
+[[permission]]
+identifier = "delete-runtime"
+description = "Allow the main window to delete a runtime."
+commands.allow = ["delete_runtime"]
+
+[[permission]]
+identifier = "list-runtimes"
+description = "Allow the main window to list runtimes for an agent."
+commands.allow = ["list_runtimes"]
+
+[[permission]]
+identifier = "use-runtime"
+description = "Allow the main window to set Agentacle's default runtime for an agent without mutating official CLI config."
+commands.allow = ["use_runtime"]
+
+[[permission]]
+identifier = "workbench"
+description = "Read project diagnostics and manage local runtime selections and temporary notifications."
+commands.allow = ["focus_terminal", "project_usage", "list_usage_prices", "set_usage_price", "project_plan", "set_project_plan", "project_mute"]
+
+[[permission]]
+identifier = "session-trace"
+description = "Read trace metadata for discovered local sessions."
+commands.allow = ["session_trace"]
+
+[[permission]]
+identifier = "open-chat"
+description = "Open the local conversation window."
+commands.allow = ["open_chat"]
+
+[[permission]]
+identifier = "session-chat"
+description = "Read local conversations, submit and stop turns, reply in a bridged terminal, open the source or provider page."
+commands.allow = ["chat_target", "chat_pick_project", "chat_sessions", "chat_history", "chat_delete", "chat_open_folder", "chat_reference", "chat_trace_logs", "chat_send", "chat_decide", "chat_stop", "chat_live_screen", "chat_live_input", "chat_live_send", "focus_terminal", "chat_providers"]
+
+[[permission]]
+identifier = "list-request-logs"
+description = "Allow the main window to read recent Gateway request logs."
+commands.allow = ["list_request_logs"]
+
+[[permission]]
+identifier = "count-request-logs"
+description = "Allow the main window to get the total count of Gateway request logs."
+commands.allow = ["count_request_logs"]
+
+[[permission]]
+identifier = "get-request-log-stats"
+description = "Allow the main window to get aggregated request log stats for a date range."
+commands.allow = ["get_request_log_stats"]
+
+[[permission]]
+identifier = "list-activity-usage"
+description = "Allow the main window to aggregate token usage by user-visible activity."
+commands.allow = ["list_activity_usage"]
+
+[[permission]]
+identifier = "count-activity-usage"
+description = "Allow the main window to count activity usage groups."
+commands.allow = ["count_activity_usage"]
+
+[[permission]]
+identifier = "list-activity-logs"
+description = "Allow the main window to read recent activity (audit) logs."
+commands.allow = ["list_activity_logs"]
+
+[[permission]]
+identifier = "count-activity-logs"
+description = "Allow the main window to count activity log entries."
+commands.allow = ["count_activity_logs"]
+
+[[permission]]
+identifier = "takeover-status"
+description = "Allow the main window to read whether the bare `claude` command routes through Agentacle."
+commands.allow = ["takeover_status"]
+
+[[permission]]
+identifier = "ensure-claude-takeover"
+description = "Allow the main window to install shims and add Agentacle's bin dir to the user PATH so `claude` routes through Agentacle."
+commands.allow = ["ensure_claude_takeover"]
+
+[[permission]]
+identifier = "remove-claude-takeover"
+description = "Allow the main window to remove the shims and PATH entry that route `claude` through Agentacle."
+commands.allow = ["remove_claude_takeover"]
+
+# ── Gateway ──
+
+[[permission]]
+identifier = "gateway-status"
+description = "Allow the main window to read the local Gateway health status."
+commands.allow = ["gateway_status"]
+
+[[permission]]
+identifier = "restart-gateway"
+description = "Allow the main window to restart the local Gateway."
+commands.allow = ["restart_gateway"]
+
+[[permission]]
+identifier = "claude-desktop-profile"
+description = "Apply or restore the local Claude Desktop profile with a backup."
+commands.allow = ["claude_desktop_profile"]
+
+[[permission]]
+identifier = "claude-plugin-compat-status"
+description = "Allow the main window to read Claude plugin compatibility status."
+commands.allow = ["claude_plugin_compat_status"]
+
+[[permission]]
+identifier = "set-claude-plugin-compat"
+description = "Allow the main window to enable or disable Agentacle-managed Claude plugin env settings."
+commands.allow = ["set_claude_plugin_compat"]
+
+[[permission]]
+identifier = "codex-plugin-compat-status"
+description = "Allow the main window to read Codex plugin compatibility status."
+commands.allow = ["codex_plugin_compat_status"]
+
+[[permission]]
+identifier = "set-codex-plugin-compat"
+description = "Allow the main window to enable or disable Agentacle-managed Codex plugin config settings."
+commands.allow = ["set_codex_plugin_compat"]
+
+[[permission]]
+identifier = "gemini-plugin-compat-status"
+description = "Allow the main window to read Gemini plugin compatibility status."
+commands.allow = ["gemini_plugin_compat_status"]
+
+[[permission]]
+identifier = "set-gemini-plugin-compat"
+description = "Allow the main window to enable or disable Agentacle-managed Gemini plugin env settings."
+commands.allow = ["set_gemini_plugin_compat"]
+
+[[permission]]
+identifier = "check-provider-health"
+description = "Allow the main window to check connectivity to a provider instance."
+commands.allow = ["check_provider_health"]
+
+[[permission]]
+identifier = "toggle-provider-instance"
+description = "Allow the main window to quickly enable or disable a provider instance."
+commands.allow = ["toggle_provider_instance"]
+
+[[permission]]
+identifier = "check-provider-disable-impact"
+description = "Allow the main window to check which runtimes would be affected by disabling a provider instance."
+commands.allow = ["check_provider_disable_impact"]
+
+# ── Usage analytics ──
+
+[[permission]]
+identifier = "get-filter-options"
+description = "Allow the main window to fetch distinct filter dimension values for the analytics page."
+commands.allow = ["get_filter_options"]
+
+[[permission]]
+identifier = "get-usage-summary"
+description = "Allow the main window to fetch aggregated usage summary for the analytics KPI cards."
+commands.allow = ["get_usage_summary"]
+
+[[permission]]
+identifier = "get-usage-by-provider"
+description = "Allow the main window to fetch per-provider usage totals for the overview panel."
+commands.allow = ["get_usage_by_provider"]
+
+[[permission]]
+identifier = "get-usage-trend"
+description = "Allow the main window to fetch time-series usage trend data for analytics charts."
+commands.allow = ["get_usage_trend"]
+
+# ── System tray ──
+
+[[permission]]
+identifier = "rebuild-tray-menu"
+description = "Allow the main window to rebuild the system tray runtime submenu."
+commands.allow = ["rebuild_tray_menu"]
+
+[[permission]]
+identifier = "update-tray-tooltip"
+description = "Allow the main window to update the system tray tooltip."
+commands.allow = ["update_tray_tooltip"]
+
+[[permission]]
+identifier = "get-close-behavior"
+description = "Allow the main window to read the close-to-tray preference."
+commands.allow = ["get_close_behavior"]
+
+[[permission]]
+identifier = "set-close-behavior"
+description = "Allow the main window to update the close-to-tray preference."
+commands.allow = ["set_close_behavior"]
+
+[[permission]]
+identifier = "get-agent-launch-mode"
+description = "Allow the main window to read whether an agent launches through Agentacle or directly."
+commands.allow = ["get_agent_launch_mode"]
+
+[[permission]]
+identifier = "set-agent-launch-mode"
+description = "Allow the main window to choose whether an agent launches through Agentacle or directly."
+commands.allow = ["set_agent_launch_mode"]
+
+[[permission]]
+identifier = "set-locale"
+description = "Allow the main window to update the locale preference for tray menu labels."
+commands.allow = ["set_locale"]
+
+[[permission]]
+identifier = "get-locale"
+description = "Allow the main window to read the current locale preference."
+commands.allow = ["get_locale"]
+
+[[permission]]
+identifier = "get-widget-preferences"
+description = "Allow Agentacle windows to read monitor widget preferences."
+commands.allow = ["get_widget_preferences"]
+
+[[permission]]
+identifier = "set-widget-preferences"
+description = "Allow the main window to update monitor widget preferences."
+commands.allow = ["set_widget_preferences"]
+
+[[permission]]
+identifier = "monitor-snapshot"
+description = "Allow the monitor widget to read redacted runtime health signals."
+commands.allow = ["monitor_snapshot"]
+
+[[permission]]
+identifier = "sync-monitor-widget"
+description = "Allow the monitor widget to synchronize its window size with visible status lamps."
+commands.allow = ["sync_monitor_widget"]
+
+[[permission]]
+identifier = "preview-monitor-sound"
+description = "Allow Agentacle windows to preview a local synthesized monitor sound."
+commands.allow = ["preview_monitor_sound"]
+
+[[permission]]
+identifier = "show-agentacle"
+description = "Allow the monitor widget to reveal the main Agentacle window."
+commands.allow = ["show_agentacle"]
+
+# ── Monitor protocol endpoints ──
+
+[[permission]]
+identifier = "list-monitor-endpoints"
+description = "Allow the main window to list configured monitor status endpoints."
+commands.allow = ["list_monitor_endpoints"]
+
+[[permission]]
+identifier = "add-monitor-endpoint"
+description = "Allow the main window to add a new monitor status endpoint."
+commands.allow = ["add_monitor_endpoint"]
+
+[[permission]]
+identifier = "update-monitor-endpoint"
+description = "Allow the main window to update a monitor status endpoint."
+commands.allow = ["update_monitor_endpoint"]
+
+[[permission]]
+identifier = "remove-monitor-endpoint"
+description = "Allow the main window to remove a monitor status endpoint."
+commands.allow = ["remove_monitor_endpoint"]
+
+[[permission]]
+identifier = "test-monitor-endpoint"
+description = "Allow the main window to test connectivity to a monitor status endpoint."
+commands.allow = ["test_monitor_endpoint"]
+
+[[permission]]
+identifier = "update-monitor-category"
+description = "Allow the main window to update a monitor endpoint category (name, icon)."
+commands.allow = ["update_monitor_category"]
+
+[[permission]]
+identifier = "runtime-options"
+description = "Read and change the terminal bridge, log privacy and guardrail options."
+commands.allow = ["runtime_options", "set_runtime_options"]
+
+[[permission]]
+identifier = "cc-switch-import"
+description = "Read providers from a local CC Switch installation and import selected ones."
+commands.allow = ["cc_switch_scan", "cc_switch_import"]

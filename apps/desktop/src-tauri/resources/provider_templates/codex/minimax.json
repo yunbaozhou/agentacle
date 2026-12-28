@@ -1,0 +1,17 @@
+{
+  "id": "codex-minimax",
+  "agentId": "codex",
+  "name": "MiniMax",
+  "logo": "minimax",
+  "website": "https://platform.minimaxi.com",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.minimaxi.com/v1",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "MiniMax M2.7", "modelName": "MiniMax-M2.7" }
+  ]
+}

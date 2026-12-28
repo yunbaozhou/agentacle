@@ -1,0 +1,20 @@
+[package]
+name = "agentacle-backup-manager"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_backup_manager"
+path = "src/lib.rs"
+
+[dependencies]
+agentacle-core = { path = "../core" }
+chrono.workspace = true
+dirs.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

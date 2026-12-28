@@ -1,0 +1,12 @@
+# Text is stored and checked out with LF on every platform. Several scripts are
+# embedded into the binaries with include_str!, so their bytes must not depend
+# on the checkout platform.
+* text=auto eol=lf
+
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.icns binary
+
+Cargo.lock linguist-generated=true
+apps/desktop/package-lock.json linguist-generated=true

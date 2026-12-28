@@ -1,0 +1,18 @@
+{
+  "id": "claude-kimi-coding",
+  "agentId": "claude",
+  "name": "Kimi For Coding",
+  "logo": "kimi",
+  "website": "https://www.kimi.com/code/docs/",
+  "providerType": "custom-proxy",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.kimi.com/coding/",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "Kimi K2.7 Code", "modelName": "kimi-k2.7-code" }
+  ],
+  "responsesApi": "chat-completions"
+}

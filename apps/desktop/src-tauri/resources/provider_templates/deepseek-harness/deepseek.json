@@ -1,0 +1,19 @@
+{
+  "id": "deepseek-harness-deepseek",
+  "agentId": "deepseek-harness",
+  "name": "DeepSeek",
+  "logo": "deepseek",
+  "website": "https://platform.deepseek.com",
+  "providerType": "deepseek",
+  "protocolType": "openai-compatible",
+  "defaultBaseUrl": "https://api.deepseek.com",
+  "authType": "api-key",
+  "authHeader": "Authorization",
+  "modelDiscoveryType": "preset",
+  "modelDiscoveryPath": null,
+  "presetModels": [
+    { "displayName": "DeepSeek V4 Pro", "modelName": "deepseek-v4-pro" },
+    { "displayName": "DeepSeek V4 Flash", "modelName": "deepseek-v4-flash" }
+  ],
+  "responsesApi": "chat-completions"
+}

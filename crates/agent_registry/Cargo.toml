@@ -1,0 +1,18 @@
+[package]
+name = "agentacle-agent-registry"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lib]
+name = "agentacle_agent_registry"
+path = "src/lib.rs"
+
+[dependencies]
+agentacle-core = { path = "../core" }
+dirs.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

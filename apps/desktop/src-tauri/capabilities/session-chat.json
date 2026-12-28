@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "session-chat",
+  "description": "Local conversations and read-only model selection.",
+  "windows": ["session_chat"],
+  "permissions": [
+    "session-chat",
+    "session-trace",
+    "show-agentacle",
+    "list-all-provider-instances",
+    "list-models",
+    "monitor-snapshot",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

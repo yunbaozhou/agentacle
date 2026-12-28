@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "provider-key",
+  "description": "Allow the main window to reveal a saved provider key.",
+  "windows": ["main"],
+  "permissions": ["reveal-provider-key"]
+}
