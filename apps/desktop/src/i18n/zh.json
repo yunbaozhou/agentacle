@@ -1407,8 +1407,6 @@
   "widgetEnableDesc": "在桌面显示本机编程助手的项目状态",
   "widgetWorkBuddyOverlay": "WorkBuddy 八爪鱼悬浮动效",
   "widgetWorkBuddyOverlayDesc": "WorkBuddy 位于前台时，八爪鱼在输入框上沿奔跑，空闲时停在右侧。",
-  "widgetTrayStatus": "任务栏状态灯",
-  "widgetTrayStatusDesc": "在 Windows 通知区域显示 Claude 和 Codex 的实时状态",
   "widgetSoundEnable": "声音提醒",
   "widgetSoundEnableDesc": "状态变化时播放一次有辨识度的提示音",
   "widgetSoundVolume": "提醒音量",

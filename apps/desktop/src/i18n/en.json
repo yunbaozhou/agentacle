@@ -1419,8 +1419,6 @@
   "widgetEnableDesc": "Show project status for local coding assistants on the desktop",
   "widgetWorkBuddyOverlay": "WorkBuddy octopus overlay",
   "widgetWorkBuddyOverlayDesc": "When WorkBuddy is in front, the octopus runs along the composer during tasks and rests on the right when idle.",
-  "widgetTrayStatus": "Taskbar status lights",
-  "widgetTrayStatusDesc": "Show live Claude and Codex states in the Windows notification area",
   "widgetSoundEnable": "Sound alerts",
   "widgetSoundEnableDesc": "Play one distinctive cue when a monitored state changes",
   "widgetSoundVolume": "Alert volume",

@@ -7,9 +7,12 @@ This page collects the conventions for working on Agentacle. For setup and the c
 ```bash
 npm ci --prefix apps/desktop      # once
 npm run desktop:dev               # from the repository root
+npm run desktop:dev:detached      # alternative for a short-lived terminal
 ```
 
 `apps/desktop/scripts/dev.mjs` finds a free port starting at 1420, writes it to `.devport`, points `tauri.conf.json` at it, launches Tauri (which starts Vite) and restores `tauri.conf.json` on exit. Run the script rather than `tauri dev`, and do not edit `devUrl` by hand.
+
+The detached command starts a background supervisor with hot reload. Use the main tray's Quit action to exit. On Windows, check `%APPDATA%\Agentacle\logs\desktop-dev.log` for launcher PIDs, ports and exit codes and `desktop-diagnostics.log` for app events. The launcher code belongs to the Tauri CLI wrapper. A missing shutdown record can also result from a forced stop or a development rebuild. Use the foreground command to see build errors.
 
 | Change | What happens |
 |---|---|

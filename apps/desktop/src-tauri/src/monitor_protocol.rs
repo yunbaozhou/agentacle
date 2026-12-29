@@ -227,7 +227,7 @@ impl MonitorEndpointRegistry {
         }
         if let Some(enabled) = updates.enabled {
             endpoint.enabled = enabled;
-            // When disabling, clear any cached status so the widget/tray
+            // When disabling, clear any cached status so the widget
             // no longer shows stale data for this endpoint.
             if !enabled {
                 if let Ok(mut cache) = self.cache.lock() {

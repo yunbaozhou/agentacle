@@ -54,7 +54,6 @@ export function SettingsPage({plugins=false}:{plugins?:boolean}) {
   const monitoringSummary = useMemo(() => {
     const parts: string[] = [];
     if (widgetPreferences?.enabled) parts.push(t("widgetEnable"));
-    if (widgetPreferences?.trayStatusEnabled) parts.push(t("widgetTrayStatus"));
     if (widgetPreferences?.soundEnabled) parts.push(t("widgetSoundEnable"));
     if (endpoints && endpoints.length > 0) {
       parts.push(t("monitoringEntryEndpointCount", { count: endpoints.length }));

@@ -1040,7 +1040,6 @@ export type WidgetMode = "standard" | "strip";
 export interface WidgetPreferences {
   projectHooks: boolean;
   enabled: boolean;
-  trayStatusEnabled: boolean;
   soundEnabled: boolean;
   soundVolume: number;
   soundRunning: boolean;

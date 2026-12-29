@@ -47,7 +47,7 @@ Your agents stay the official ones. Agentacle does not ship a new agent, does no
 | **Zero-touch CLI routing** | `agt claude`, `agt codex`, `agt gemini` launch the official CLIs through the gateway. Optional shims make plain `claude` / `codex` / `gemini` do the same. |
 | **Usage analysis** | Token and cost breakdown by project, session, plan and provider, with per-request diagnostics and session traces. |
 | **Guardrails** | Optional daily token budgets (global or per project) and a runaway-loop breaker. Off by default. |
-| **Monitor widget** | A desktop "traffic light" and tray icon that show which agent is working, waiting for approval, done or failed — with optional sound. |
+| **Monitor widget** | A desktop "traffic light" shows which agent is working, waiting for approval, done or failed — with optional sound. |
 | **Session center** | Browse local conversations, continue an idle one, or type into a terminal session bridged by `agt`. |
 | **Safe by design** | API keys live in the OS keychain (encrypted fallback), every config write is backed up first, and the gateway only binds `127.0.0.1`. |
 | **Migration** | One-click, read-only import of providers from CC Switch. UI in English, 简体中文 and 日本語. |

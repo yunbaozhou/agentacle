@@ -23,7 +23,7 @@ and stores it with the request log. Explicit project headers still take
 precedence. This context is used only for local attribution and is never added
 to the upstream provider request. The attribution hook stays active while the
 desktop Gateway is running, independently of whether the optional monitor
-widget or tray status light is visible.
+widget is visible.
 
 ## Explicit Gateway context
 

@@ -314,7 +314,10 @@ pub fn run() {
     if matches!(agentacle_takeover::adopt_legacy_takeover(), Ok(true)) {
         diagnostic_log("moved the agent takeover over from the old command");
     }
-    diagnostic_log("agentacle process starting");
+    diagnostic_log(&format!(
+        "agentacle process starting pid={}",
+        std::process::id()
+    ));
     let process_started_at = Instant::now();
 
     tauri::Builder::default()
@@ -328,6 +331,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
+            // Only the primary instance reaches setup. A second launch must
+            // leave the running instance's marker intact.
+            if let Some(path) = session_marker() {
+                match begin_session(&path) {
+                    Ok(true) => diagnostic_log("previous session has no recorded shutdown"),
+                    Ok(false) => {}
+                    Err(_) => diagnostic_log("could not write session marker"),
+                }
+            }
             monitor_widget::attach_app(app.handle());
             // V2 startup seed: built-in agents + provider template import/upgrade.
             // Best-effort — a seed failure must not block the app from launching.
@@ -400,8 +412,12 @@ pub fn run() {
                     if window.label() == session_chat::WINDOW_LABEL {
                         let _ = window.emit_to(session_chat::WINDOW_LABEL, "chat-hidden", ());
                     }
-                    let _ = window.hide();
+                    let hidden = window.hide().is_ok();
+                    if window.label() == "main" {
+                        diagnostic_log(&format!("main close requested, hide to tray={hidden}"));
+                    }
                 } else if window.label() == "main" {
+                    diagnostic_log("main close requested, close to tray disabled");
                     #[cfg(windows)]
                     target_overlay::stop(window.app_handle());
                     if let Some(chat) = window
@@ -529,9 +545,37 @@ pub fn run() {
 }
 
 fn handle_run_event(app: &AppHandle, event: tauri::RunEvent, process_started_at: Instant) {
-    if let tauri::RunEvent::Resumed = event {
-        diagnostic_log("runtime resumed event received");
-        restart_after_windows_resume(app, process_started_at);
+    match event {
+        tauri::RunEvent::Resumed => {
+            diagnostic_log("runtime resumed event received");
+            restart_after_windows_resume(app, process_started_at);
+        }
+        tauri::RunEvent::ExitRequested { code, .. } => {
+            diagnostic_log(&format!("exit requested code={code:?}"));
+        }
+        tauri::RunEvent::Exit => finish_session("runtime exit"),
+        _ => {}
+    }
+}
+
+fn session_marker() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join("Agentacle/logs/desktop.running"))
+}
+
+fn begin_session(path: &std::path::Path) -> std::io::Result<bool> {
+    let previous = path.try_exists()?;
+    fs::write(path, std::process::id().to_string())?;
+    Ok(previous)
+}
+
+fn finish_session(reason: &str) {
+    diagnostic_log(&format!("{reason} pid={}", std::process::id()));
+    if let Some(path) = session_marker() {
+        if let Err(error) = fs::remove_file(path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                diagnostic_log("could not clear session marker");
+            }
+        }
     }
 }
 
@@ -541,7 +585,8 @@ fn restart_after_windows_resume(app: &AppHandle, process_started_at: Instant) {
         diagnostic_log("resume restart skipped during startup grace period");
         return;
     }
-    diagnostic_log("restarting process after Windows resume");
+    // Main-thread restart can bypass RunEvent::Exit.
+    finish_session("restarting process after Windows resume");
     app.restart();
 }
 
@@ -613,6 +658,16 @@ pub(crate) fn record_activity(
 #[cfg(test)]
 mod tests {
     use super::extract_version;
+
+    #[test]
+    fn session_marker_detects_missing_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.running");
+        assert!(!super::begin_session(&path).unwrap());
+        assert!(super::begin_session(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(!super::begin_session(&path).unwrap());
+    }
 
     #[test]
     fn extracts_dotted_version_from_cli_output() {

@@ -14,18 +14,13 @@ use std::sync::{Mutex, OnceLock};
 
 use agentacle_core::{ProviderStore, RuntimeStore};
 use serde::{Deserialize, Serialize};
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::v2;
 
-/// The primary app icon is stable. Live agent lights use a separate tray icon
-/// so monitoring can never replace Agentacle's application identity.
 static TRAY_HANDLE: OnceLock<Mutex<Option<TrayIcon>>> = OnceLock::new();
-static MONITOR_TRAY_HANDLE: OnceLock<Mutex<Option<TrayIcon>>> = OnceLock::new();
-static MONITOR_TRAY_VISIBLE: OnceLock<Mutex<Option<bool>>> = OnceLock::new();
 static MONITOR_WIDGET_SYNCED_AGENT_COUNT: AtomicU64 = AtomicU64::new(u64::MAX);
 
 fn tray_lock() -> &'static Mutex<Option<TrayIcon>> {
@@ -38,26 +33,6 @@ fn set_tray(tray: TrayIcon) {
     }
 }
 
-fn monitor_tray_lock() -> &'static Mutex<Option<TrayIcon>> {
-    MONITOR_TRAY_HANDLE.get_or_init(|| Mutex::new(None))
-}
-
-fn monitor_tray_visible_lock() -> &'static Mutex<Option<bool>> {
-    MONITOR_TRAY_VISIBLE.get_or_init(|| Mutex::new(None))
-}
-
-fn set_monitor_tray(tray: TrayIcon) {
-    if let Ok(mut guard) = monitor_tray_lock().lock() {
-        *guard = Some(tray);
-    }
-}
-
-fn remember_monitor_tray_visible(visible: bool) {
-    if let Ok(mut guard) = monitor_tray_visible_lock().lock() {
-        *guard = Some(visible);
-    }
-}
-
 fn with_tray<F>(f: F)
 where
     F: FnOnce(&TrayIcon),
@@ -67,39 +42,6 @@ where
             f(tray);
         }
     }
-}
-
-fn with_monitor_tray<F>(f: F)
-where
-    F: FnOnce(&TrayIcon),
-{
-    if let Ok(guard) = monitor_tray_lock().lock() {
-        if let Some(ref tray) = *guard {
-            f(tray);
-        }
-    }
-}
-
-fn set_monitor_tray_visible(visible: bool) -> Result<(), String> {
-    let mut visible_guard = monitor_tray_visible_lock()
-        .lock()
-        .map_err(|_| "monitor tray visibility lock poisoned".to_string())?;
-    if *visible_guard == Some(visible) {
-        return Ok(());
-    }
-
-    let tray = monitor_tray_lock()
-        .lock()
-        .map_err(|_| "monitor tray lock poisoned".to_string())?
-        .clone();
-
-    if let Some(tray) = tray {
-        tray.set_visible(visible)
-            .map_err(|e| format!("monitor tray visibility failed: {e}"))?;
-        *visible_guard = Some(visible);
-    }
-
-    Ok(())
 }
 
 // ── Preferences ───────────────────────────────────────────────
@@ -133,7 +75,6 @@ pub enum AgentLaunchMode {
 pub struct WidgetPreferences {
     pub project_hooks: bool,
     pub enabled: bool,
-    pub tray_status_enabled: bool,
     pub sound_enabled: bool,
     pub sound_volume: f32,
     pub sound_running: bool,
@@ -161,7 +102,6 @@ impl Default for WidgetPreferences {
         Self {
             project_hooks: false,
             enabled: true,
-            tray_status_enabled: true,
             sound_enabled: true,
             sound_volume: 0.65,
             sound_running: false,
@@ -328,10 +268,8 @@ pub async fn set_widget_preferences(
             return Ok(());
         }
     }
-    let monitoring_enabled = preferences.project_hooks
-        || preferences.enabled
-        || preferences.tray_status_enabled
-        || preferences.sound_enabled;
+    let monitoring_enabled =
+        preferences.project_hooks || preferences.enabled || preferences.sound_enabled;
     if monitoring_enabled {
         if !crate::gateway_integration::is_running() {
             crate::gateway_integration::start_gateway().await;
@@ -360,7 +298,7 @@ pub async fn set_widget_preferences(
     // Notify all webview windows (main + widget) that preferences changed,
     // so each window's React Query cache can invalidate and refetch.
     let _ = app.emit("widget-preferences-changed", ());
-    let _ = update_tray_status(app).await;
+    let _ = sync_widget_status(app).await;
     Ok(())
 }
 
@@ -455,25 +393,12 @@ pub fn build_tray(app: &AppHandle) -> Result<(), String> {
 
     set_tray(tray);
 
-    let monitor_tray = TrayIconBuilder::with_id("runtime-monitor")
-        .icon(render_single_light_icon(status_color("gray")))
-        .tooltip("Agentacle Monitor")
-        .show_menu_on_left_click(false)
-        .on_tray_icon_event(on_monitor_tray_icon_event)
-        .build(app)
-        .map_err(|e| format!("monitor tray build failed: {e}"))?;
-    let monitor_visible = load_preferences().monitor_widget.tray_status_enabled;
-    set_monitor_tray(monitor_tray);
-    remember_monitor_tray_visible(true);
-    if !monitor_visible {
-        set_monitor_tray_visible(false)?;
-    }
-
-    // Populate the runtime submenu and the optional live status icon asynchronously.
+    // Populate the runtime submenu and sync the desktop widget asynchronously.
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = rebuild_tray_menu(app_clone.clone()).await;
-        let _ = update_tray_status(app_clone).await;
+        let _ = update_tray_tooltip(app_clone.clone());
+        let _ = sync_widget_status(app_clone).await;
     });
 
     Ok(())
@@ -513,7 +438,10 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
 fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     match event.id().as_ref() {
         "show" => show_main_window(app),
-        "quit" => app.exit(0),
+        "quit" => {
+            crate::diagnostic_log("quit requested from main tray");
+            app.exit(0);
+        }
         id if id.starts_with("runtime-") => {
             let runtime_id = id["runtime-".len()..].to_string();
             let app_clone = app.clone();
@@ -543,36 +471,6 @@ fn on_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
     {
         show_main_window(tray.app_handle());
     }
-}
-
-fn on_monitor_tray_icon_event(tray: &TrayIcon, event: TrayIconEvent) {
-    if let TrayIconEvent::Click {
-        button: MouseButton::Left,
-        button_state: MouseButtonState::Up,
-        ..
-    } = event
-    {
-        show_tray_target(tray.app_handle());
-    }
-}
-
-fn show_tray_target(app: &AppHandle) {
-    let preferences = load_preferences().monitor_widget;
-    if preferences.tray_status_enabled && preferences.enabled {
-        if let Some(window) = app.get_webview_window(crate::monitor_widget::WINDOW_LABEL) {
-            // Restore before measuring the widget against the current work area.
-            let result = window
-                .unminimize()
-                .map_err(|err| err.to_string())
-                .and_then(|_| crate::monitor_widget::sync_window(app))
-                .and_then(|_| window.set_focus().map_err(|err| err.to_string()));
-            match result {
-                Ok(()) => return,
-                Err(error) => tracing::warn!("tray restore monitor widget failed: {error}"),
-            }
-        }
-    }
-    show_main_window(app);
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -783,356 +681,24 @@ fn build_tooltip_text(_app: &AppHandle) -> String {
     format!("Agentacle — {gw_label}")
 }
 
-pub async fn update_tray_status(app: AppHandle) -> Result<bool, String> {
-    let preferences = load_preferences();
-    let widget_preferences = &preferences.monitor_widget;
-    if !widget_preferences.tray_status_enabled {
-        let _ = set_monitor_tray_visible(false);
-        update_tray_tooltip(app.clone())?;
-        if !widget_preferences.sound_enabled {
-            return Ok(false);
-        }
+async fn sync_widget_status(app: AppHandle) -> Result<(), String> {
+    let widget_preferences = load_preferences().monitor_widget;
+    let strip = widget_preferences.enabled && widget_preferences.mode == "strip";
+    if !strip && !widget_preferences.sound_enabled {
+        return Ok(());
     }
 
     let snapshot = crate::monitor_widget::monitor_snapshot().await?;
 
-    // Avoid driving the OS window manager on every tray tick. Window resizing
-    // emits move/resize events, which can starve the UI message loop when done
-    // continuously. The strip only needs a size sync when its lamp count changes;
-    // preference changes already call `sync_window` directly.
-    if widget_preferences.enabled && widget_preferences.mode == "strip" {
+    // Only resize the desktop strip when the number of lights changes.
+    if strip {
         let agent_count = snapshot.agents.len() as u64;
         if MONITOR_WIDGET_SYNCED_AGENT_COUNT.swap(agent_count, Ordering::Relaxed) != agent_count {
             let _ = crate::monitor_widget::sync_window(&app);
         }
     }
 
-    if widget_preferences.tray_status_enabled {
-        let icon = render_monitor_tray_icon(&snapshot);
-        let tooltip =
-            build_monitor_tooltip(&snapshot, preferences.locale.as_deref().unwrap_or("en"));
-        with_monitor_tray(|tray| {
-            let _ = tray.set_icon(Some(icon));
-            let _ = tray.set_tooltip(Some(&tooltip));
-        });
-        let _ = set_monitor_tray_visible(true);
-    }
-    Ok(snapshot
-        .agents
-        .iter()
-        .any(|agent| agent.attention.is_some()))
-}
-
-const TRAY_ICON_SIZE: u32 = 32;
-
-fn render_monitor_tray_icon(snapshot: &crate::monitor_widget::MonitorSnapshot) -> Image<'static> {
-    let agents: Vec<&crate::monitor_widget::MonitorAgentGroup> = snapshot
-        .agents
-        .iter()
-        .filter(|a| a.health != "gray" || a.attention.is_some() || !a.projects.is_empty())
-        .collect();
-
-    if agents.is_empty() {
-        return render_single_light_icon(status_color("gray"));
-    }
-
-    // Aggregate to a single light: pick the worst-severity agent's color.
-    let mut worst_agent = agents[0];
-    let mut worst_severity = 0u8;
-    for agent in &agents {
-        let (color, severity) = resolve_agent_color(agent);
-        if severity > worst_severity {
-            worst_severity = severity;
-            worst_agent = agent;
-        }
-        // Use the worst color, but keep scanning for a more severe one.
-        let _ = color;
-    }
-    let (aggregated_color, _) = resolve_agent_color(worst_agent);
-    render_single_light_icon(aggregated_color)
-}
-
-/// Resolve the display color and severity for a single agent, accounting for
-/// attention flash states.
-fn resolve_agent_color(agent: &crate::monitor_widget::MonitorAgentGroup) -> ([u8; 4], u8) {
-    if let Some(attention) = agent.attention.as_deref() {
-        let base = match attention {
-            "error" => (status_color("red"), 4u8),
-            "completed" => (status_color("green"), 1u8),
-            "cancelled" => (status_color("gray"), 0u8),
-            _ => (status_color(&agent.health), health_severity(&agent.health)),
-        };
-        if !attention_flash_on(attention, agent.attention_elapsed_ms) {
-            (dim_color(base.0), base.1)
-        } else {
-            base
-        }
-    } else {
-        (status_color(&agent.health), health_severity(&agent.health))
-    }
-}
-
-fn health_severity(health: &str) -> u8 {
-    match health {
-        "red" => 4,
-        "amber" => 3,
-        "blue" => 2,
-        "green" => 1,
-        _ => 0,
-    }
-}
-
-fn attention_flash_on(attention: &str, elapsed_ms: u64) -> bool {
-    let half_period_ms = match attention {
-        "completed" => 400,
-        "error" | "cancelled" => 500,
-        _ => return true,
-    };
-    (elapsed_ms / half_period_ms) % 2 == 0
-}
-
-fn render_single_light_icon(color: [u8; 4]) -> Image<'static> {
-    let mut rgba = vec![0; (TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4) as usize];
-    // Outer rim — slightly darker than main color for depth
-    draw_circle(&mut rgba, 16, 16, 15, darken(color, 0.75));
-    // Main sphere body
-    draw_circle(&mut rgba, 16, 16, 14, color);
-    // Upper-left broad highlight — lighten existing pixels
-    draw_circle_blended(&mut rgba, 12, 11, 6, brighten(color), 0.30);
-    // Specular highlight — bright spot
-    draw_circle_blended(&mut rgba, 11, 10, 3, [255, 255, 255, 255], 0.55);
-    // Lower-right shadow — adds spherical depth
-    draw_circle_blended(&mut rgba, 19, 20, 5, [0, 0, 0, 255], 0.22);
-    Image::new_owned(rgba, TRAY_ICON_SIZE, TRAY_ICON_SIZE)
-}
-
-fn brighten(color: [u8; 4]) -> [u8; 4] {
-    [
-        color[0].saturating_add(72),
-        color[1].saturating_add(72),
-        color[2].saturating_add(72),
-        230,
-    ]
-}
-
-fn darken(color: [u8; 4], factor: f64) -> [u8; 4] {
-    [
-        (color[0] as f64 * factor) as u8,
-        (color[1] as f64 * factor) as u8,
-        (color[2] as f64 * factor) as u8,
-        255,
-    ]
-}
-
-/// Dim a color to ~35% brightness for the off-phase of an attention blink.
-/// Preserves hue, drops luminance so the tray light visibly pulses.
-fn dim_color(color: [u8; 4]) -> [u8; 4] {
-    [
-        (color[0] as u16 * 35 / 100) as u8,
-        (color[1] as u16 * 35 / 100) as u8,
-        (color[2] as u16 * 35 / 100) as u8,
-        255,
-    ]
-}
-
-fn draw_circle(rgba: &mut [u8], center_x: i32, center_y: i32, radius: i32, color: [u8; 4]) {
-    for y in (center_y - radius)..=(center_y + radius) {
-        for x in (center_x - radius)..=(center_x + radius) {
-            let dx = x - center_x;
-            let dy = y - center_y;
-            if dx * dx + dy * dy <= radius * radius {
-                set_pixel(rgba, x, y, color);
-            }
-        }
-    }
-}
-
-/// Draw a circle that blends onto existing pixels with a given opacity (0.0–1.0).
-fn draw_circle_blended(
-    rgba: &mut [u8],
-    center_x: i32,
-    center_y: i32,
-    radius: i32,
-    color: [u8; 4],
-    opacity: f64,
-) {
-    for y in (center_y - radius)..=(center_y + radius) {
-        for x in (center_x - radius)..=(center_x + radius) {
-            let dx = x - center_x;
-            let dy = y - center_y;
-            if dx * dx + dy * dy <= radius * radius {
-                blend_pixel(rgba, x, y, color, opacity);
-            }
-        }
-    }
-}
-
-fn set_pixel(rgba: &mut [u8], x: i32, y: i32, color: [u8; 4]) {
-    if x < 0 || y < 0 || x >= TRAY_ICON_SIZE as i32 || y >= TRAY_ICON_SIZE as i32 {
-        return;
-    }
-    let offset = ((y as u32 * TRAY_ICON_SIZE + x as u32) * 4) as usize;
-    rgba[offset..offset + 4].copy_from_slice(&color);
-}
-
-fn blend_pixel(rgba: &mut [u8], x: i32, y: i32, color: [u8; 4], opacity: f64) {
-    if x < 0 || y < 0 || x >= TRAY_ICON_SIZE as i32 || y >= TRAY_ICON_SIZE as i32 {
-        return;
-    }
-    let offset = ((y as u32 * TRAY_ICON_SIZE + x as u32) * 4) as usize;
-    let t = opacity;
-    let inv = 1.0 - t;
-    rgba[offset] = (color[0] as f64 * t + rgba[offset] as f64 * inv) as u8;
-    rgba[offset + 1] = (color[1] as f64 * t + rgba[offset + 1] as f64 * inv) as u8;
-    rgba[offset + 2] = (color[2] as f64 * t + rgba[offset + 2] as f64 * inv) as u8;
-    // Keep existing alpha (always 255 for opaque pixels).
-}
-
-fn status_color(health: &str) -> [u8; 4] {
-    match health {
-        "blue" => [14, 165, 233, 255],
-        "green" => [34, 197, 94, 255],
-        "amber" => [245, 158, 11, 255],
-        "red" => [239, 68, 68, 255],
-        _ => [100, 116, 139, 255],
-    }
-}
-
-fn build_monitor_tooltip(
-    snapshot: &crate::monitor_widget::MonitorSnapshot,
-    locale: &str,
-) -> String {
-    let mut lines = vec![match locale {
-        "zh" => "Agentacle 状态灯".to_string(),
-        "ja" => "Agentacle モニター".to_string(),
-        _ => "Agentacle Monitor".to_string(),
-    }];
-
-    let pending: Vec<_> = snapshot
-        .agents
-        .iter()
-        .flat_map(|a| &a.projects)
-        .filter(|p| matches!(p.health.as_str(), "amber" | "red"))
-        .collect();
-    if let Some(oldest) = pending.iter().max_by_key(|p| p.activity_age_seconds) {
-        let label = match locale {
-            "zh" => "待处理",
-            "ja" => "要確認",
-            _ => "Needs attention",
-        };
-        lines.push(format!(
-            "{label} {} · {} · {}m",
-            pending.len(),
-            oldest.name,
-            oldest.activity_age_seconds / 60
-        ));
-    }
-
-    if snapshot.agents.is_empty() {
-        lines.push(match locale {
-            "zh" => "无活动智能体".to_string(),
-            "ja" => "アクティブなエージェントなし".to_string(),
-            _ => "No active agents".to_string(),
-        });
-    } else {
-        for agent in &snapshot.agents {
-            let name = &agent.category_name;
-            if agent.projects.is_empty() {
-                let state = phase_label(locale, &agent.phase);
-                lines.push(format!("{name}: {state}"));
-            } else {
-                for project in &agent.projects {
-                    let pname = if project.name == "__unattributed__" {
-                        match locale {
-                            "zh" => "未识别项目",
-                            "ja" => "未帰属プロジェクト",
-                            _ => "Unattributed",
-                        }
-                    } else {
-                        project.name.as_str()
-                    };
-                    let state = phase_label(locale, &project.phase);
-                    lines.push(format!("{name}: {pname} — {state}"));
-                }
-            }
-        }
-    }
-
-    truncate_chars(&lines.join("\n"), 255)
-}
-
-fn phase_label<'a>(locale: &str, phase: &'a str) -> &'a str {
-    match locale {
-        "zh" => match phase {
-            "running" | "active_session" => "运行中",
-            "running_tool" => "执行工具",
-            "completed" => "正常结束",
-            "waiting_for_permission" => "等待授权",
-            "waiting_for_input" => "等待输入",
-            "retrying" => "重试中",
-            "cancelled" => "已取消",
-            "gateway_offline" => "Gateway 已停止",
-            "unconfigured" => "未配置",
-            "waiting_for_activity" => "等待活动",
-            "idle" => "最近无活动",
-            "authentication_error" => "鉴权失败",
-            "rate_limited" => "请求受限",
-            "provider_error" => "服务商异常",
-            "request_error" => "请求失败",
-            "healthy" => "最近请求正常",
-            _ => phase,
-        },
-        "ja" => match phase {
-            "running" | "active_session" => "実行中",
-            "running_tool" => "ツール使用中",
-            "completed" => "完了",
-            "waiting_for_permission" => "承認待ち",
-            "waiting_for_input" => "入力待ち",
-            "retrying" => "再試行中",
-            "cancelled" => "キャンセル済み",
-            "gateway_offline" => "ゲートウェイ停止",
-            "unconfigured" => "未設定",
-            "waiting_for_activity" => "アクティビティ待ち",
-            "idle" => "最近の活動なし",
-            "authentication_error" => "認証失敗",
-            "rate_limited" => "レート制限中",
-            "provider_error" => "プロバイダエラー",
-            "request_error" => "リクエスト失敗",
-            "healthy" => "最近のリクエスト正常",
-            _ => phase,
-        },
-        _ => match phase {
-            "running" | "active_session" => "Running",
-            "running_tool" => "Using tool",
-            "completed" => "Completed",
-            "waiting_for_permission" => "Needs approval",
-            "waiting_for_input" => "Waiting for input",
-            "retrying" => "Retrying",
-            "cancelled" => "Cancelled",
-            "gateway_offline" => "Gateway stopped",
-            "unconfigured" => "Not configured",
-            "waiting_for_activity" => "Waiting for activity",
-            "idle" => "No recent activity",
-            "authentication_error" => "Authentication failed",
-            "rate_limited" => "Rate limited",
-            "provider_error" => "Provider error",
-            "request_error" => "Request failed",
-            "healthy" => "Recent request healthy",
-            _ => phase,
-        },
-    }
-}
-
-fn truncate_chars(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
-        value.to_string()
-    } else {
-        value
-            .chars()
-            .take(max_chars.saturating_sub(1))
-            .collect::<String>()
-            + "…"
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1146,7 +712,6 @@ mod tests {
         assert!(!preferences.close_to_tray);
         assert!(!preferences.monitor_widget.workbuddy_overlay);
         assert!(preferences.monitor_widget.enabled);
-        assert!(preferences.monitor_widget.tray_status_enabled);
         assert!(preferences.monitor_widget.sound_enabled);
         assert_eq!(preferences.monitor_widget.sound_volume, 0.65);
         assert!(!preferences.monitor_widget.sound_running);
@@ -1183,105 +748,13 @@ mod tests {
     #[test]
     fn existing_widget_preferences_gain_default_height() {
         let preferences: AppPreferences = serde_json::from_str(
-            r#"{"monitorWidget":{"enabled":true,"mode":"strip","autoSnap":true,"alwaysOnTop":true}}"#,
+            r#"{"monitorWidget":{"trayStatusEnabled":true,"enabled":true,"mode":"strip","autoSnap":true,"alwaysOnTop":true}}"#,
         )
         .unwrap();
         assert_eq!(preferences.monitor_widget.standard_height, 356.0);
-        assert!(preferences.monitor_widget.tray_status_enabled);
-    }
-
-    #[test]
-    fn taskbar_icon_renders_single_aggregated_light() {
-        let image = render_single_light_icon(status_color("amber"));
-        let pixel = |x: u32, y: u32| {
-            let offset = ((y * TRAY_ICON_SIZE + x) * 4) as usize;
-            &image.rgba()[offset..offset + 4]
-        };
-
-        // Pixel inside the main circle but outside all overlay zones
-        // (highlight at 12,11 r=6; specular at 11,10 r=3; shadow at 19,20 r=5).
-        assert_eq!(pixel(20, 15), status_color("amber"));
-        // Edge of the canvas (outside r=15 circle) is transparent.
-        assert_eq!(pixel(0, 16), [0, 0, 0, 0]);
-        assert_eq!(image.width(), 32);
-        assert_eq!(image.height(), 32);
-    }
-
-    #[test]
-    fn dim_color_produces_visible_off_phase() {
-        let red = status_color("red");
-        let dimmed = dim_color(red);
-        // Each channel is reduced to ~35%.
-        assert!(dimmed[0] < red[0]);
-        assert!(dimmed[1] < red[1]);
-        assert!(dimmed[2] < red[2]);
-        // Alpha stays fully opaque.
-        assert_eq!(dimmed[3], 255);
-        // Spot-check: red channel 239 * 35% ≈ 83.
-        assert!((dimmed[0] as i32 - (red[0] as i32 * 35 / 100)).abs() <= 1);
-    }
-
-    #[test]
-    fn terminal_attention_flashes_for_a_finite_window() {
-        assert!(attention_flash_on("completed", 0));
-        assert!(!attention_flash_on("completed", 400));
-        assert!(attention_flash_on("completed", 800));
-        assert!(!attention_flash_on("error", 500));
-        assert!(attention_flash_on("cancelled", 1_000));
-    }
-
-    #[test]
-    fn multi_agent_tray_icon_renders_single_aggregated_light() {
-        use crate::monitor_widget::MonitorAgentGroup;
-
-        fn make_agent(name: &str, health: &str) -> MonitorAgentGroup {
-            MonitorAgentGroup {
-                agent_id: name.to_lowercase(),
-                name: name.to_string(),
-                category_name: name.to_string(),
-                category_icon_b64: None,
-                health: health.to_string(),
-                phase: "running".to_string(),
-                projects: vec![],
-                hidden_project_count: 0,
-                total_tokens: 0,
-                attention: None,
-                attention_elapsed_ms: 0,
-            }
-        }
-
-        let snapshot = crate::monitor_widget::MonitorSnapshot {
-            gateway_running: true,
-            agents: vec![
-                make_agent("OpenClaw", "blue"),
-                make_agent("Claude", "green"),
-                make_agent("Codex", "amber"),
-            ],
-            summary: Default::default(),
-            sessions: Vec::new(),
-            checked_at: "2026-01-01T00:00:00Z".to_string(),
-        };
-
-        let image = render_monitor_tray_icon(&snapshot);
-        assert_eq!(image.width(), 32);
-        assert_eq!(image.height(), 32);
-
-        // Should render a single aggregated light — pick a pixel inside the
-        // main circle but outside highlight/shadow overlay zones.
-        // The worst-severity color is amber (amber > blue > green).
-        let rgba = image.rgba();
-        let test_offset = ((15 * TRAY_ICON_SIZE + 20) * 4) as usize;
-        let test_color = &rgba[test_offset..test_offset + 4];
-        assert_eq!(test_color, status_color("amber"));
-    }
-
-    #[test]
-    fn taskbar_phase_labels_follow_the_selected_locale() {
-        assert_eq!(phase_label("zh", "waiting_for_permission"), "等待授权");
-        assert_eq!(
-            phase_label("en", "waiting_for_permission"),
-            "Needs approval"
-        );
-        assert_eq!(phase_label("en", "custom_phase"), "custom_phase");
+        assert!(preferences.monitor_widget.enabled);
+        assert!(serde_json::to_value(&preferences).unwrap()["monitorWidget"]
+            .get("trayStatusEnabled")
+            .is_none());
     }
 }

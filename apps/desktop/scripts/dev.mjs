@@ -1,6 +1,6 @@
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,6 +9,37 @@ const DESKTOP_DIR = resolve(__dirname, "..");
 const TAURI_CONF = resolve(DESKTOP_DIR, "src-tauri/tauri.conf.json");
 const DEVPORT_FILE = resolve(DESKTOP_DIR, ".devport");
 const DEFAULT_PORT = 1420;
+
+// Persist lifecycle metadata only. Child output may contain sensitive data.
+const logDir = process.env.APPDATA
+  ? resolve(process.env.APPDATA, "Agentacle", "logs")
+  : resolve(DESKTOP_DIR, "../../target");
+const launcherLog = resolve(logDir, "desktop-dev.log");
+function record(event) {
+  try {
+    mkdirSync(logDir, { recursive: true });
+    appendFileSync(launcherLog, `${new Date().toISOString()} pid=${process.pid} ${event}\n`);
+  } catch {
+    console.warn("[dev] Unable to write launcher log");
+  }
+}
+
+// Detach the entire supervisor, keeping Tauri and Vite under its cleanup handler.
+if (process.argv.includes("--detach")) {
+  const supervisor = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+    cwd: DESKTOP_DIR,
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
+  });
+  await new Promise((resolve, reject) => {
+    supervisor.once("spawn", resolve);
+    supervisor.once("error", reject);
+  });
+  supervisor.unref();
+  console.log(`[dev] Started supervisor pid=${supervisor.pid}. Log: ${launcherLog}`);
+  process.exit(0);
+}
 
 // ── ANSI colours ────────────────────────────────────────────────────────────
 const c = {
@@ -158,6 +189,7 @@ function killAll() {
 
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main() {
+  record("starting");
   // 1. Find a free port
   const freePort = await findFreePort(DEFAULT_PORT);
   log.ok(`Using port ${c.bold}${c.green}${freePort}${c.reset}`);
@@ -174,9 +206,12 @@ async function main() {
   //    for devUrl to respond before building/launching the app.
   log.info("Starting Tauri dev…");
   const tauriProc = spawnProc("npx", ["tauri", "dev"]);
+  record(`tauri launcher pid=${tauriProc.pid} port=${freePort}`);
 
   // Forward child exit codes
-  tauriProc.on("exit", (code) => {
+  tauriProc.on("exit", (code, signal) => {
+    record(`tauri launcher exit code=${code} signal=${signal}`);
+    process.exitCode = code ?? 1;
     if (code !== null && code !== 0) log.warn(`Tauri exited with code ${code}`);
   });
 }
@@ -199,21 +234,27 @@ originalDevUrl = _preConf.build?.devUrl ?? `http://localhost:${DEFAULT_PORT}`;
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
+    record(`received ${sig}, stopping child processes`);
     log.info(`Received ${sig}, shutting down…`);
     cleanup();
     process.exit(0);
   });
 }
 
-process.on("exit", () => cleanup());
+process.on("exit", (code) => {
+  cleanup();
+  record(`supervisor exit code=${code}`);
+});
 
 process.on("uncaughtException", (err) => {
+  record("uncaught exception");
   log.err(`Uncaught: ${err.message}`);
   cleanup();
   process.exit(1);
 });
 
 main().catch((err) => {
+  record("startup failed");
   log.err(err.message);
   cleanup();
   process.exit(1);

@@ -1348,8 +1348,6 @@
   "widgetEnableDesc": "ローカルのコーディングアシスタントのプロジェクト状態をデスクトップに表示",
   "widgetWorkBuddyOverlay": "WorkBuddy タコのオーバーレイ",
   "widgetWorkBuddyOverlayDesc": "WorkBuddy が前面にあるとき、タスク実行中はタコが入力欄の上を走り、待機中は右端で止まります。",
-  "widgetTrayStatus": "タスクバーの状態灯",
-  "widgetTrayStatusDesc": "Windows 通知領域に Claude と Codex の状態をリアルタイム表示",
   "widgetSoundEnable": "サウンド通知",
   "widgetSoundEnableDesc": "監視対象の状態が変化したときに distinctive なキュー音を再生",
   "widgetSoundVolume": "通知音量",

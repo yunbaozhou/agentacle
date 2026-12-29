@@ -10,6 +10,7 @@
   },
   "scripts": {
     "desktop:dev": "npm --prefix apps/desktop run dev",
+    "desktop:dev:detached": "node apps/desktop/scripts/dev.mjs --detach",
     "desktop:build": "npm --prefix apps/desktop run tauri -- build",
     "desktop:tauri": "npm --prefix apps/desktop run tauri"
   }

@@ -174,8 +174,7 @@ pub struct MonitorSummary {
 pub struct MonitorAgentGroup {
     pub agent_id: String,
     pub name: String,
-    /// Category display name (from endpoint config). Used for tray icon letter
-    /// and settings page grouping. Falls back to `name` when absent.
+    /// Category display name for settings page grouping. Falls back to `name` when absent.
     pub category_name: String,
     /// Optional base64-encoded category icon (from MSEP endpoint config).
     /// Frontend renders this as a data URL inside the StatusLamp.

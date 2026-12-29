@@ -157,31 +157,6 @@ export function MonitoringConfigDrawer({
 
             <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-4">
               <div>
-                <p className="text-sm font-medium">{t("widgetTrayStatus")}</p>
-                <p className="text-xs text-muted-foreground">
-                  {t("widgetTrayStatusDesc")}
-                </p>
-              </div>
-              <Switch
-                checked={widgetPreferences?.trayStatusEnabled ?? false}
-                disabled={
-                  widgetLoading ||
-                  setWidgetPreferences.isPending ||
-                  !widgetPreferences
-                }
-                onCheckedChange={(trayStatusEnabled) =>
-                  widgetPreferences &&
-                  setWidgetPreferences.mutate({
-                    ...widgetPreferences,
-                    trayStatusEnabled,
-                  })
-                }
-                aria-label={t("widgetTrayStatus")}
-              />
-            </div>
-
-            <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-4">
-              <div>
                 <p className="text-sm font-medium">{t("widgetSoundEnable")}</p>
                 <p className="text-xs text-muted-foreground">
                   {t("widgetSoundEnableDesc")}
