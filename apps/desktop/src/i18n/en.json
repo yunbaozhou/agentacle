@@ -10,6 +10,7 @@
     "workbuddyLogin": "The WorkBuddy CLI could not verify your sign-in. Continue in the desktop app or retry with a configured custom model.",
     "workbuddySignIn": "The default model requires WorkBuddy CLI sign-in",
     "codexOwner": "Answer questions and review approvals in the original Codex window",
+    "codexProvider": "The gateway cannot safely use this Codex provider. No message was sent. Restore the original provider to resume, or configure a compatible custom provider or enable Agentacle’s Codex plugin integration for a new chat.",
     "forbidden": "The provider denied the request (403). Check the project plan, credentials and model access.",
     "launcherMissing": "Agentacle launcher not found. Repair the installation and retry.",
     "runtimeUnavailable": "Plan unavailable. Check the project assignment or set an available default plan.",

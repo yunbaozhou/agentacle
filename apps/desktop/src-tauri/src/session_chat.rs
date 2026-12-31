@@ -997,6 +997,10 @@ pub async fn chat_send(app: AppHandle, mut turn: Turn, events: Channel<Progress>
     }
     let a = target;
     let resume = (!fresh).then_some(a.session_id.as_str());
+    let codex_gateway = a.agent_id == "codex"
+        && agt.is_some()
+        && (runtime_id.is_some()
+            || crate::tray::agent_launch_mode("codex") == crate::tray::AgentLaunchMode::Agentacle);
     // Both CLIs accept an explicit id before their first transcript is created.
     let assigned = (fresh && matches!(a.agent_id.as_str(), "workbuddy" | "claude"))
         .then(|| turn.run_id.to_string());
@@ -1135,6 +1139,7 @@ pub async fn chat_send(app: AppHandle, mut turn: Turn, events: Channel<Progress>
                 turn.run_id,
                 &cwd,
                 resume,
+                codex_gateway,
                 codex_model.as_deref(),
                 &prompt,
                 &images,

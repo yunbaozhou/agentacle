@@ -10,6 +10,7 @@
     "workbuddyLogin": "WorkBuddy 命令行未识别到登录状态。可在客户端继续，或选择已配置的自定义模型重试。",
     "workbuddySignIn": "默认模型需 WorkBuddy 命令行登录",
     "codexOwner": "请在 Codex 原窗口回答问题或审批",
+    "codexProvider": "无法通过网关安全复用此 Codex 提供商，消息未发送。续聊请恢复原提供商，新会话请先在 Codex 配置兼容的自定义提供商或启用 Agentacle 的 Codex 插件兼容。",
     "forbidden": "服务商拒绝了请求（403）。请检查项目绑定的运行方案、连接凭据和模型访问权限。",
     "launcherMissing": "未找到 Agentacle 启动器。请修复安装后重试。",
     "runtimeUnavailable": "运行方案不可用。请检查项目绑定或设置可用的默认方案。",

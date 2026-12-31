@@ -351,6 +351,79 @@ fn changes(item: &Value) -> Option<String> {
     (!result.is_empty()).then_some(result)
 }
 
+// Codex persists the provider ID and rejects changes on resume. Only the
+// endpoint and env-key reference should come from agt's process-local flags.
+fn gateway_route(config: &Value, previous: Option<&str>) -> Result<(String, Value)> {
+    use crate::codex_plugin_compat::SESSION_PROVIDER;
+    let layers = config["layers"].as_array().ok_or("codexProvider")?;
+    let enabled = layers.iter().filter(|l| l["disabledReason"].is_null());
+    let flags = enabled
+        .clone()
+        .find(|l| l["name"]["type"] == "sessionFlags")
+        .ok_or("runtimeUnavailable")?;
+    let gateway = &flags["config"]["model_providers"][SESSION_PROVIDER];
+    let url = gateway["base_url"].as_str().ok_or("runtimeUnavailable")?;
+    if flags["config"]["model_provider"] != SESSION_PROVIDER
+        || !url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|s| s.strip_suffix("/v1"))
+            .and_then(|s| s.parse::<u16>().ok())
+            .is_some_and(|port| port != 0)
+        || gateway["env_key"] != "OPENAI_API_KEY"
+        || gateway["requires_openai_auth"] != false
+        || gateway["wire_api"] != "responses"
+    {
+        return Err("runtimeUnavailable");
+    }
+    let persistent = enabled
+        .clone()
+        .filter(|l| matches!(l["name"]["type"].as_str(), Some("user" | "system")));
+    let id = previous
+        .or_else(|| {
+            persistent
+                .clone()
+                .find_map(|l| l["config"]["model_provider"].as_str())
+        })
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("codexProvider")?;
+    if !persistent
+        .clone()
+        .any(|l| l["config"]["model_providers"][id].is_object())
+    {
+        return Err("codexProvider");
+    }
+    // Codex merges overrides with the original provider. Never inherit
+    // custom credentials, headers or alternate transports into a local route.
+    for layer in enabled {
+        let section = &layer["config"]["model_providers"][id];
+        if let Some(fields) = section.as_object() {
+            if fields.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "name"
+                        | "base_url"
+                        | "wire_api"
+                        | "env_key"
+                        | "env_key_instructions"
+                        | "requires_openai_auth"
+                        | "request_max_retries"
+                        | "stream_max_retries"
+                        | "stream_idle_timeout_ms"
+                        | "supports_websockets"
+                )
+            }) || section["supports_websockets"] == true
+            {
+                return Err("codexProvider");
+            }
+        }
+    }
+    let route = json!({"model_providers":{(id):{
+        "name":"Agentacle Gateway","base_url":url,"wire_api":"responses",
+        "requires_openai_auth":false,"env_key":"OPENAI_API_KEY"
+    }}});
+    Ok((id.to_owned(), route))
+}
+
 pub(super) async fn run(
     out: &mut (impl AsyncWrite + Unpin),
     mut input: impl AsyncBufRead + Unpin,
@@ -358,6 +431,7 @@ pub(super) async fn run(
     run: Uuid,
     cwd: &Path,
     resume: Option<&str>,
+    gateway: bool,
     model: Option<&str>,
     prompt: &str,
     images: &[Image],
@@ -384,9 +458,50 @@ pub(super) async fn run(
     };
     if let Some(model) = model {
         params["model"] = json!(model);
-        params["modelProvider"] = json!(crate::codex_plugin_compat::SESSION_PROVIDER);
     }
+    let expected = if gateway {
+        let config = rpc(
+            &mut input,
+            out,
+            4,
+            "config/read",
+            json!({"cwd":cwd,"includeLayers":true}),
+        )
+        .await?;
+        let previous = if let Some(id) = resume {
+            let read = rpc(
+                &mut input,
+                out,
+                5,
+                "thread/read",
+                json!({"threadId":id,"includeTurns":false}),
+            )
+            .await?;
+            if read["thread"]["id"] != id {
+                return Err("mismatch");
+            }
+            Some(
+                read["thread"]["modelProvider"]
+                    .as_str()
+                    .ok_or("codexProvider")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        let (id, route) = gateway_route(&config, previous.as_deref())?;
+        params["modelProvider"] = json!(id);
+        params["config"] = route;
+        Some(id)
+    } else {
+        None
+    };
     let opened = rpc(&mut input, out, 2, method, params).await?;
+    if expected
+        .is_some_and(|id| opened["modelProvider"] != id || opened["thread"]["modelProvider"] != id)
+    {
+        return Err("codexProvider");
+    }
     let thread = opened["thread"]["id"].as_str().ok_or("mismatch")?;
     if Uuid::parse_str(thread).is_err() || resume.is_some_and(|id| id != thread) {
         return Err("mismatch");
@@ -537,6 +652,110 @@ mod tests {
     use super::*;
     const COMMAND: &str = "item/commandExecution/requestApproval";
 
+    fn gateway_config() -> Value {
+        json!({"layers":[
+            {"name":{"type":"sessionFlags"},"config":{
+                "model_provider":"agentacle_gateway","model_providers":{
+                    "agentacle_gateway":{"name":"Agentacle Gateway","base_url":"http://127.0.0.1:12345/v1",
+                        "wire_api":"responses","requires_openai_auth":false,"env_key":"OPENAI_API_KEY"}
+                }
+            }},
+            {"name":{"type":"user"},"config":{
+                "model_provider":"customProxy","model_providers":{
+                    "customProxy":{"name":"Custom","base_url":"https://example.invalid/v1","requires_openai_auth":true},
+                    "previous":{"name":"Previous","env_key":"OTHER_KEY"}
+                }
+            }}
+        ]})
+    }
+
+    #[test]
+    fn gateway_keeps_a_persistent_identity_and_only_overrides_the_thread_route() {
+        let config = gateway_config();
+        let (provider, route) = gateway_route(&config, None).unwrap();
+        assert_eq!(provider, "customProxy");
+        assert_eq!(
+            route["model_providers"]["customProxy"],
+            config["layers"][0]["config"]["model_providers"]["agentacle_gateway"]
+        );
+        let (provider, route) = gateway_route(&config, Some("previous")).unwrap();
+        assert_eq!(provider, "previous");
+        assert_eq!(
+            route["model_providers"]["previous"]["env_key"],
+            "OPENAI_API_KEY"
+        );
+        assert!(!route.to_string().contains("OTHER_KEY"));
+    }
+
+    #[test]
+    fn gateway_does_not_invent_providers_or_inherit_private_headers() {
+        let mut config = gateway_config();
+        for id in ["agentacle_gateway", "missing", "openai", ""] {
+            assert_eq!(gateway_route(&config, Some(id)), Err("codexProvider"));
+        }
+        config["layers"][1]["config"]["model_providers"]["customProxy"]["env_http_headers"] =
+            json!({"X-Account":"PRIVATE_HEADER"});
+        assert_eq!(gateway_route(&config, None), Err("codexProvider"));
+        config["layers"][1]["disabledReason"] = json!("disabled");
+        assert_eq!(
+            gateway_route(&config, Some("previous")),
+            Err("codexProvider")
+        );
+        config["layers"][0]["config"]["model_providers"]["agentacle_gateway"]["base_url"] =
+            json!("https://example.invalid/v1");
+        assert_eq!(gateway_route(&config, None), Err("runtimeUnavailable"));
+    }
+
+    #[tokio::test]
+    async fn fresh_chat_checks_the_provider_before_sending_even_without_a_model_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
+        let events = Channel::new(|_| Ok(()));
+        for gateway in [true, false] {
+            let mut replies = vec![json!({"id":1,"result":{}})];
+            if gateway {
+                replies.push(json!({"id":4,"result":gateway_config()}));
+            }
+            replies.push(json!({"id":2,"result":{
+                "cwd":cwd,"modelProvider":"agentacle_gateway",
+                "thread":{"id":Uuid::new_v4(),"modelProvider":"agentacle_gateway"}
+            }}));
+            let mut input = Vec::new();
+            for reply in replies {
+                write(&mut input, reply).await.unwrap();
+            }
+            let mut output = Vec::new();
+            let result = run(
+                &mut output,
+                &input[..],
+                &events,
+                Uuid::new_v4(),
+                cwd,
+                None,
+                gateway,
+                None,
+                "unsent",
+                &[],
+                |_| Err("stopped"),
+            )
+            .await;
+            let requests: Vec<Value> = serde_json::Deserializer::from_slice(&output)
+                .into_iter()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap();
+            let last = requests.last().unwrap();
+            assert_eq!(last["method"], "thread/start");
+            if gateway {
+                assert_eq!(result.err(), Some("codexProvider"));
+                assert_eq!(last["params"]["modelProvider"], "customProxy");
+                assert!(last["params"]["config"]["model_providers"]["customProxy"].is_object());
+            } else {
+                assert_eq!(result.err(), Some("stopped"));
+                assert_eq!(last["params"], json!({"cwd":cwd}));
+            }
+        }
+    }
+
     #[test]
     fn approvals_require_visible_details_and_allowed_choices() {
         let mut msg = json!({"command":"cargo test","cwd":"repo","availableDecisions":["accept","decline","acceptForSession"]});
@@ -616,6 +835,7 @@ mod tests {
             run_id,
             dir.path(),
             Some(&thread),
+            true,
             Some("selected-model"),
             "demo",
             &[],
@@ -626,9 +846,14 @@ mod tests {
             for (method, result) in [
                 ("initialize", json!({})),
                 ("initialized", Value::Null),
+                ("config/read", gateway_config()),
+                (
+                    "thread/read",
+                    json!({"thread":{"id":thread,"modelProvider":"previous"}}),
+                ),
                 (
                     "thread/resume",
-                    json!({"cwd":dir.path(),"thread":{"id":thread}}),
+                    json!({"cwd":dir.path(),"modelProvider":"previous","thread":{"id":thread,"modelProvider":"previous"}}),
                 ),
                 ("turn/start", json!({"turn":{"id":"turn"}})),
             ] {
@@ -636,9 +861,10 @@ mod tests {
                 assert_eq!(message["method"], method);
                 if method == "thread/resume" {
                     assert_eq!(message["params"]["model"], "selected-model");
+                    assert_eq!(message["params"]["modelProvider"], "previous");
                     assert_eq!(
-                        message["params"]["modelProvider"],
-                        crate::codex_plugin_compat::SESSION_PROVIDER
+                        message["params"]["config"]["model_providers"]["previous"]["base_url"],
+                        "http://127.0.0.1:12345/v1"
                     );
                 }
                 if !result.is_null() {
