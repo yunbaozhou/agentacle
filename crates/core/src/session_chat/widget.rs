@@ -61,6 +61,7 @@ pub(super) fn result(v: &Value) -> Option<Message> {
     Some(Message {
         role: Role::Assistant,
         content,
+        images: vec![],
         at: crate::session_trace::timestamp(&v["timestamp"]),
         progress: false,
         widget: Some(widget),

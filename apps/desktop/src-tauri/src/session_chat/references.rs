@@ -6,31 +6,59 @@ use std::{
 };
 use tauri_plugin_shell::ShellExt;
 
-pub(super) fn project_file(cwd: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(super) fn reference_file(cwd: &Path, name: &str) -> Option<std::path::PathBuf> {
     let name = name.replace('\\', "/");
-    let name = if cfg!(windows) && name.as_bytes().get(2) == Some(&b':') {
+    let name = if cfg!(windows)
+        && matches!(
+            name.as_bytes(),
+            [b'/', b'a'..=b'z' | b'A'..=b'Z', b':', b'/', ..]
+        ) {
         name.strip_prefix('/').unwrap_or(&name)
     } else {
         &name
     };
-    if name.starts_with("//") || name.is_empty() || !cwd.is_absolute() {
+    if name.starts_with("//") || name.is_empty() {
         return None;
     }
-    let root = agentacle_core::find_project_root(cwd);
-    // Resolve links before checking containment. Never launch a file association.
-    let file = cwd
-        .join(name)
-        .canonicalize()
-        .or_else(|_| root.join(name).canonicalize())
-        .ok()?;
-    if !file.starts_with(root.canonicalize().ok()?) || !file.is_file() {
+    let path = Path::new(name);
+    #[cfg(windows)]
+    if name
+        .split_once(':')
+        .is_some_and(|(_, rest)| !path.is_absolute() || rest.contains(':'))
+    {
         return None;
     }
-    Some(file)
+    // Only explicit absolute references may leave the session project.
+    let file = if path.is_absolute() {
+        path.canonicalize().ok()?
+    } else {
+        if !cwd.is_absolute() || path.has_root() {
+            return None;
+        }
+        let root = agentacle_core::find_project_root(cwd);
+        let file = cwd
+            .join(path)
+            .canonicalize()
+            .or_else(|_| root.join(path).canonicalize())
+            .ok()?;
+        if !file.starts_with(root.canonicalize().ok()?) {
+            return None;
+        }
+        file
+    };
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(file.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        {
+            return None;
+        }
+    }
+    file.is_file().then_some(file)
 }
 
 fn preview(cwd: &Path, name: &str) -> Option<String> {
-    let file = project_file(cwd, name)?;
+    let file = reference_file(cwd, name)?;
     let ext = Path::new(name)
         .extension()
         .and_then(|s| s.to_str())
@@ -121,7 +149,32 @@ mod tests {
     }
 
     #[test]
-    fn preview_only_project_text() {
+    fn absolute_references_can_preview_and_reveal_local_files_outside_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let file = temp.path().join("图 #1.svg");
+        std::fs::write(&file, "<svg/>").unwrap();
+        let name = file.to_str().unwrap();
+        assert_eq!(reference_file(&root, name), file.canonicalize().ok());
+        assert!(preview(&root, name)
+            .unwrap()
+            .starts_with("data:image/svg+xml;"));
+        assert!(preview(&root, "../图 #1.svg").is_none());
+        assert!(reference_file(&root, root.to_str().unwrap()).is_none());
+        assert!(reference_file(&root, r"\\server\share\file.png").is_none());
+        assert!(reference_file(&root, r"\\?\C:\file.png").is_none());
+        #[cfg(windows)]
+        {
+            let url_path = format!("/{}", name.replace('\\', "/"));
+            assert_eq!(reference_file(&root, &url_path), file.canonicalize().ok());
+            assert!(reference_file(&root, &format!("{name}::$DATA")).is_none());
+        }
+    }
+
+    #[test]
+    fn preview_project_text() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir(&root).unwrap();

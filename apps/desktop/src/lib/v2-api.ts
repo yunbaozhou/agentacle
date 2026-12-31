@@ -1116,6 +1116,7 @@ export interface ChatActivity {
   change?: { file: string; added: number; removed: number; diff: string };
 }
 export interface ChatMessage {
+  images?: (string | null)[];
   role: "user" | "assistant";
   activities?: ChatActivity[];
   content: string;

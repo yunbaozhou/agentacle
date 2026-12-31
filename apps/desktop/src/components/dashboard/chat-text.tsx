@@ -1,6 +1,5 @@
-import { createContext, isValidElement, memo, useContext, useState } from "react";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { FileCode2, FileText, FolderOpen, ImageIcon } from "lucide-react";
+import { createContext, isValidElement, memo, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
+import { FileCode2, FileText, FolderOpen, ImageIcon, X } from "lucide-react";
 import { v2Api, type ChatTarget } from "@/lib/v2-api";
 import type { ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
@@ -8,6 +7,8 @@ import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { localReference } from "./chat-reference";
+import { ChatImageLightbox } from "./chat-image-lightbox";
 
 export function CopyText({ text, code = false }: { text: string; code?: boolean }) {
   const { t } = useTranslation();
@@ -25,38 +26,117 @@ export function CopyText({ text, code = false }: { text: string; code?: boolean 
   </button>;
 }
 
-export const ReferenceTarget = createContext<ChatTarget | undefined>(undefined);
+type Preview = { path: string; text: string; line: number; target?: ChatTarget };
+const ReferenceTarget = createContext<{
+  target: ChatTarget;
+  begin: () => (file: Preview) => void;
+} | undefined>(undefined);
+
+export function ChatWorkspace({ session, target, children }: {
+  session: string; target?: ChatTarget; children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [preview, setPreview] = useState<Preview & { id: number }>();
+  const [width, setWidth] = useState(46);
+  const request = useRef(0);
+  const close = useCallback(() => {
+    request.current++;
+    setPreview(undefined);
+  }, []);
+  useLayoutEffect(close, [session, close]);
+  function begin() {
+    const id = ++request.current;
+    return (file: Preview) => {
+      if (id === request.current) setPreview({ ...file, id });
+    };
+  }
+  function resize(percent: number) {
+    setWidth(Math.max(30, Math.min(60, Math.round(percent))));
+  }
+  return <div className="sc-workspace" onKeyDown={e => {
+    if (preview && e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing &&
+        e.currentTarget.contains(e.target as Node)) close();
+  }}>
+    <ReferenceTarget.Provider value={target && { target, begin }}>
+    <main>{children}</main>
+    {preview && <>
+      <div className="sc-reader-grip" role="separator" aria-label={t("filePreview")} tabIndex={0}
+        aria-orientation="vertical" aria-valuemin={30} aria-valuemax={60} aria-valuenow={width}
+        onPointerDown={e => {
+          if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const bounds = e.currentTarget.parentElement!.getBoundingClientRect();
+          resize(100 * (bounds.right - e.clientX) / bounds.width);
+        }}
+        onDoubleClick={() => setWidth(46)}
+        onKeyDown={e => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          resize(width + (e.key === "ArrowLeft" ? 2 : -2));
+        }}/>
+      <section className="sc-reader" aria-label={t("filePreview")} style={{width: width + "%"}}>
+        <FileReaderPanel key={preview.id} {...preview} close={close}/>
+      </section>
+    </>}
+    </ReferenceTarget.Provider>
+  </div>;
+}
 
 function Reference({ href = "", children }: { href?: string; children?: ReactNode }) {
-  const target = useContext(ReferenceTarget);
+  const context = useContext(ReferenceTarget);
+  const target = context?.target;
   const { t } = useTranslation();
-  const [preview, setPreview] = useState<{path:string; text:string; line:number}>();
   const [loading, setLoading] = useState(false);
   const external = /^https?:\/\//i.test(href);
-  if (!target || !href || /^[#?]|^\/\//.test(href) ||
-      (!external && /^[a-z][\w+.-]*:/i.test(href) && !/^(file:\/\/\/|[a-z]:[\\/])/i.test(href))) {
+  const local = external ? undefined : localReference(href);
+  if (!target || (!external && !local)) {
     return <span>{children}</span>;
   }
   async function open() {
-    if (!target || loading) return;
+    if (!target || !context || loading) return;
+    const show = local && context.begin();
     setLoading(true);
     try {
-      const local = external ? "" : decodeURIComponent(href.replace(/^file:\/\//i, ""));
-      const line = Number(local.match(/(?:#L|:)(\d+)(?::\d+|-L?\d+)?$/i)?.[1] ?? 0);
-      const path = local.replace(/[?#].*$|:\d+(?::\d+)?$/, "");
-      const text = await v2Api.chatReference(target, external ? href : path, external);
-      if (text != null) setPreview({path, text, line});
-    } catch { toast.error(t(external ? "chat.linkFailed" : "chat.fileFailed")); }
+      const text = await v2Api.chatReference(target, local?.path ?? href, external);
+      if (local && text != null) show?.({...local, text, target});
+    } catch {
+      if (!local) toast.error(t("chat.linkFailed"));
+      else toast.error(t("chat.fileFailed"), {
+        action: { label: t("chat.openFolder"), onClick: () => {
+          void v2Api.chatOpenFolder(target, local.path).catch(() => toast.error(t("chat.fileMissing")));
+        } },
+      });
+    }
     finally { setLoading(false); }
   }
-  return <>
-    <button type="button" className="sc-reference" title={href} onClick={open} disabled={loading} aria-busy={loading}>
+  return <button type="button" className="sc-reference" title={href} onClick={open} disabled={loading} aria-busy={loading}>
       {/* A linked Markdown image should only activate the outer link. */}
       <ReferenceTarget.Provider value={undefined}>{children}</ReferenceTarget.Provider>
       {loading && <span role="status"> · {t("loading")}</span>}
-    </button>
-    {preview && <FileDrawer {...preview} target={target} close={() => setPreview(undefined)}/>}
-  </>;
+    </button>;
+}
+
+export function RequestAttachments({ parts, images }: { parts: string[]; images?: (string | null)[] }) {
+  const context = useContext(ReferenceTarget);
+  const { t } = useTranslation();
+  let imageIndex = 0;
+  return <div className="sc-request-files">
+    {parts.map((name, i) => {
+      if (i % 2) return null;
+      const body = parts[i + 1]?.replace(/^\r?\n/, "");
+      const image = !body?.trim() && /\.(png|jpe?g|webp|gif)$/i.test(name) ? images?.[imageIndex++] : null;
+      const text = image || body;
+      const available = !!context && !!text?.trim();
+      return <button key={i} type="button" disabled={!available} title={available ? name : t("chat.attachmentUnavailable")}
+        onClick={() => { if (context && text) context.begin()({ path: name, text, line: 0 }); }}>
+        {image ? <img src={image} alt="" loading="lazy" decoding="async"/> : <FileText size={15}/>}
+        <span>{name}</span>
+        {!available && <small>{t("chat.attachmentUnavailable")}</small>}
+      </button>;
+    })}
+  </div>;
 }
 
 const StaticHtml = memo(function StaticHtml({ text, name }: { text: string; name: string }) {
@@ -76,28 +156,29 @@ const StaticHtml = memo(function StaticHtml({ text, name }: { text: string; name
     srcDoc={"<!doctype html>" + doc.documentElement.outerHTML}/>;
 });
 
-function FileDrawer({path,text,line,target,close}: {path:string; text:string; line:number; target:ChatTarget; close:()=>void}) {
+const FileReaderPanel = memo(function FileReaderPanel({path,text,line,target,close}: Preview & {close:()=>void}) {
   const { t } = useTranslation();
   const markdown = /\.(md|markdown|mdx|mdown)$/i.test(path);
   const html = /\.html?$/i.test(path);
   const image = /\.(png|jpe?g|gif|webp|svg)$/i.test(path) && /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/.test(text);
   const [source, setSource] = useState(!(markdown || html) || !!line);
   const [failed, setFailed] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
   const name = path.split(/[\\/]/).pop() || path;
   const Icon = image ? ImageIcon : markdown ? FileText : FileCode2;
-  return <Sheet open modal={false} onOpenChange={open => { if (!open) close(); }}>
-    <SheetContent className="sc-reader" aria-describedby={undefined}>
+  return <>
       <header>
         <Icon size={21} className="text-primary"/>
         <div className="min-w-0 flex-1">
-          <SheetTitle className="truncate text-sm">{name}</SheetTitle>
-          <div className="truncate text-xs text-muted-foreground" title={path}>{path}</div>
+          <h2 className="truncate text-sm" title={name}>{name}</h2>
+          {target && <div className="truncate text-xs text-muted-foreground" title={path}>{path}</div>}
         </div>
-        <button type="button" title={t("chat.openFolder")} aria-label={t("chat.openFolder")}
-          onClick={() => void v2Api.chatOpenFolder(target, path).catch(() => toast.error(t("chat.directory")))}>
+        {target && <button type="button" title={t("chat.openFolder")} aria-label={t("chat.openFolder")}
+          onClick={() => void v2Api.chatOpenFolder(target, path).catch(() => toast.error(t("chat.fileMissing")))}>
           <FolderOpen size={15}/>
-        </button>
+        </button>}
         {!image && <CopyText text={text}/>}
+        <button type="button" title={t("chat.close")} aria-label={t("chat.close")} onClick={close}><X size={16}/></button>
       </header>
       <div className="sc-reader-tools">
         {(markdown || html) && [false,true].map(raw => <button key={String(raw)} aria-pressed={source === raw}
@@ -106,13 +187,21 @@ function FileDrawer({path,text,line,target,close}: {path:string; text:string; li
       </div>
       {image ? <div className="flex flex-1 min-h-0 items-center justify-center p-4">
         {failed ? <p role="alert">{t("chat.fileFailed")}</p> :
-          <img className="max-h-full max-w-full object-contain" src={text} alt={name} onError={() => setFailed(true)}/>}
+          <img className="max-h-full max-w-full object-contain cursor-zoom-in select-none" src={text} alt={name}
+            title={t("chat.enlargeImage")} role="button" tabIndex={0} aria-haspopup="dialog"
+            onDoubleClick={() => setEnlarged(true)} onError={() => setFailed(true)}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setEnlarged(true);
+              }
+            }}/>}
+        {enlarged && <ChatImageLightbox src={text} name={name} close={() => setEnlarged(false)}/>}
       </div> : source ? <SourceText text={text} line={line}/> :
         html ? <StaticHtml text={text} name={name}/> :
         <div className="sc-reader-doc"><ChatText text={text}/></div>}
-    </SheetContent>
-  </Sheet>;
-}
+  </>;
+});
 
 const tokens = /(\/\/.*|^\s*#.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:fn|pub|let|const|var|function|return|if|else|for|while|async|await|use|import|export|from|class|def|struct|enum|type|interface|match|impl|true|false|null|None|self|new|yield|try|catch|throw|\d+)\b)/g;
 

@@ -533,14 +533,13 @@ pub fn chat_open_folder(
     } else {
         resolve(&target)?.1.cwd
     };
+    let reveal = file.is_some();
     let path = if let Some(name) = file {
-        let mut file = references::project_file(&path, &name).ok_or("directory")?;
-        file.pop();
-        file
+        references::reference_file(&path, &name).ok_or("directory")?
     } else {
         path
     };
-    if !path.is_absolute() || !path.is_dir() {
+    if !path.is_absolute() || (!reveal && !path.is_dir()) {
         return Err("directory");
     }
     #[cfg(windows)]
@@ -555,10 +554,22 @@ pub fn chat_open_folder(
     let program = "open";
     #[cfg(not(any(windows, target_os = "macos")))]
     let program = "xdg-open";
-    std::process::Command::new(program)
-        .arg(path)
-        .spawn()
-        .map_err(|_| "directory")?;
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    if reveal {
+        command.arg("/select,");
+    }
+    #[cfg(target_os = "macos")]
+    if reveal {
+        command.arg("-R");
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let path = if reveal {
+        path.parent().ok_or("directory")?
+    } else {
+        path.as_path()
+    };
+    command.arg(path).spawn().map_err(|_| "directory")?;
     Ok(())
 }
 

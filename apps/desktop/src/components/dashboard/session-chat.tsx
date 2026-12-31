@@ -11,7 +11,8 @@ import { getAgentLogo } from "@/lib/agent-logos";
 import appIcon from "@/assets/agentacle-logos/octopus-v6-coral.svg";
 import runningIcon from "@/assets/agentacle-logos/octopus-v6-running.svg";
 import { ComposerPet } from "../composer-pet";
-import { ChatText, CopyText, ReferenceTarget } from "./chat-text";
+import { ChatText, ChatWorkspace, CopyText, RequestAttachments } from "./chat-text";
+import { ChatImageLightbox } from "./chat-image-lightbox";
 import { sessionGroups, visibleSessions } from "./chat-groups";
 import { followUpRoute, waitingForReply } from "./chat-waiting";
 import { ActivitySummary, FileChange } from "./chat-activity";
@@ -210,8 +211,8 @@ interface Thread {
   fresh?: boolean;
   consent?: string;
   error?: string;
-  attempt?: ChatProgress;
-  queued?: { prompt: string; occurrence: number; at: number }[];
+  attempt?: ChatProgress & { images?: string[] };
+  queued?: { prompt: string; occurrence: number; at: number; images?: string[] }[];
   started?: number;
   steps?: { offset: number; item: ChatActivity }[];
   // Typed into the conversation's terminal; shown until the agent records it.
@@ -222,7 +223,7 @@ interface Thread {
   terminal?: boolean;
   submittingQueue?: boolean;
   run?: string;
-  progress?: ChatProgress;
+  progress?: ChatProgress & { images?: string[] };
   last?: ChatMessage[];
   outcome?: "completed" | "cancelled" | "failed";
   updated?: number;
@@ -451,9 +452,7 @@ function Message({ message, name, agent, status, original, onTrace }: {
     </details>}
     {parts.length ? <div className="sc-sent">
       {content}
-      {parts.map((part,i) => i % 2 ? null : parts[i+1]?.trim()
-        ? <details key={i}><summary>{part}</summary><pre>{parts[i+1]}</pre></details>
-        : <span key={i}><Paperclip size={14}/>{part}</span>)}
+      <RequestAttachments parts={parts} images={message.images}/>
     </div> : content}
     {status && <div className="sc-status" data-thinking={status === "chat.thinking"}>
       {/* The running octopus signals active work even in reduced-motion mode. */}
@@ -1222,12 +1221,13 @@ export function SessionChat() {
     const run = crypto.randomUUID();
     const prompt = state.draft?.trim() ?? "";
     const events = new Channel<ChatProgress>();
+    const images = files.filter(file => file.kind === "image").map(imageSrc);
     events.onmessage = progress => setThreads(prev => prev[key]?.run === run
       ? { ...prev, [key]: { ...prev[key],
         created: state.fresh && progress.sessionId ? { ...row, sessionId: progress.sessionId } : prev[key].created,
         steps: progressSteps(prev[key], progress),
         progress: {
-          ...progress, prompt: progress.prompt ?? prev[key].progress?.prompt,
+          ...progress, images, prompt: progress.prompt ?? prev[key].progress?.prompt,
           cards: progress.cards ?? prev[key].progress?.cards,
         } } } : prev);
     pinned.current = true;
@@ -1252,10 +1252,10 @@ export function SessionChat() {
           ? Array.from(reply.prompt).slice(0, 16000).join("") : reply.prompt;
         const occurrence = source.filter(m => m.role === "user" && m.content === content).length
           + queued.filter(q => q.prompt === content).length + 1;
-        patch({ files: undefined, progress: undefined, awaitingSince: started, queued: [...queued, { prompt: content, occurrence, at: started }] });
+        patch({ files: undefined, progress: undefined, awaitingSince: started, queued: [...queued, { prompt: content, occurrence, at: started, images }] });
         return;
       }
-      const pair: ChatMessage[] = [{ role: "user", content: reply.prompt, at: started }, { role: "assistant", content: reply.answer, at: Date.now() }];
+      const pair: ChatMessage[] = [{ role: "user", content: reply.prompt, at: started, images }, { role: "assistant", content: reply.answer, at: Date.now() }];
       patch({ files: undefined, progress: undefined, updated: Date.now(), outcome: "completed",
         choosing: reply.routeSaveFailed, error: reply.routeSaveFailed ? "routeSaveFailed" : undefined });
       patch({ last: pair });
@@ -1302,7 +1302,7 @@ export function SessionChat() {
   const last = messages[messages.length - 1];
   const display = conversation(messages);
   if (pending?.prompt && (running || last?.role !== "user" || last.content !== pending.prompt)) {
-    display.push({ role: "user", content: pending.prompt, at: state.started, index: messages.length });
+    display.push({ role: "user", content: pending.prompt, images: pending.images, at: state.started, index: messages.length });
   }
   if (pending?.answer || (!waitingForAgent && status && (running || display[display.length - 1]?.role !== "assistant"))) {
     display.push({
@@ -1343,12 +1343,7 @@ export function SessionChat() {
             </DialogFooter>
           </DialogContent>}
         </Dialog>
-        <Dialog open={preview?.kind === "image"} onOpenChange={open => {if (!open) setPreview(undefined);}}>
-          {preview?.kind === "image" && <DialogContent className="sc-lightbox" aria-describedby={undefined}>
-            <DialogTitle className="sr-only">{preview.name}</DialogTitle>
-            <img src={imageSrc(preview)} alt={preview.name} onClick={() => setPreview(undefined)}/>
-          </DialogContent>}
-        </Dialog>
+        {preview?.kind === "image" && <ChatImageLightbox src={imageSrc(preview)} name={preview.name} close={() => setPreview(undefined)}/>}
         <Dialog open={creating} onOpenChange={open => { if (!picking) setCreating(open); }}>
           <DialogContent className="sc-create">
             <DialogTitle>{t("chat.create")}</DialogTitle>
@@ -1482,7 +1477,7 @@ export function SessionChat() {
           </nav>
           </div>
         </aside>
-        <main>
+        <ChatWorkspace session={key} target={row}>
           <div className="sc-bar">
             <button className="sc-icon sc-narrow" onClick={() => setList(true)} aria-label={t("chat.title")}><List size={18}/></button>
             {row && <><span className="sc-avatar" data-running={!!status} title={status && t(status)}><Logo id={row.agentId}/></span><div className="min-w-0 mr-auto">
@@ -1530,7 +1525,6 @@ export function SessionChat() {
             }}>
               <div className="sc-column">
                 {view.partial && !state.fresh && <p className="sc-note">{t("chat.partial")}</p>}
-                <ReferenceTarget.Provider value={row}>
                 {!display.length && <div className="rd-empty"><MessagesSquare size={26}/>{t(state.fresh ? temporaryChat(row) ? "chat.temporaryHint" : "chat.newHint" : "chat.noText")}</div>}
                 {display.map((m,i) => <div key={key + ":" + m.index} data-turn={m.role === "user" ? m.index : undefined}>
                   <Message message={m} name={m.author ?? name} agent={m.author ? undefined : row.agentId}
@@ -1538,9 +1532,8 @@ export function SessionChat() {
                     onTrace={!state.fresh && !row.terminal ? () => setTraceOpen({ session: row, focusAt: m.at ?? undefined }) : undefined}
                     status={!waitingForAgent && i === display.length - 1 ? status : undefined}/>
                 </div>)}
-                </ReferenceTarget.Provider>
                 {!state.fresh && state.queued?.map((q,i) => <div key={"queued-" + i}>
-                  <Message message={{role:"user",content:q.prompt,at:q.at}} name={name}/>
+                  <Message message={{role:"user",content:q.prompt,at:q.at,images:q.images}} name={name}/>
                   <p className="sc-note text-right" role="status">{t("chat.queued")} · {t("chat.codexOwner")}</p>
                 </div>)}
                 {!state.fresh && state.sent?.map((q,i) => <div key={"sent-" + i}>
@@ -1662,7 +1655,7 @@ export function SessionChat() {
               </div>
             </div></footer>
           </>}
-        </main>
+        </ChatWorkspace>
         {traceOpen && <SessionTrace fromChat session={traceOpen.session}
           focusAt={traceOpen.focusAt} close={() => setTraceOpen(false)}/>}
       </div>;

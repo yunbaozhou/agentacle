@@ -95,6 +95,8 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -238,6 +240,58 @@ fn user_text(content: &Value) -> String {
         .join("\n")
 }
 
+// Keep image slots aligned with attachment markers. Never follow paths or URLs
+// from a transcript, or descend into tool results and hidden context.
+fn request_images(record: &Value) -> Vec<Option<String>> {
+    let blocks = match record["type"].as_str() {
+        Some("event_msg") => &record["payload"]["images"],
+        Some("response_item") => &record["payload"]["content"],
+        Some("user") => &record["message"]["content"],
+        Some("user/message") => &record["data"]["content"],
+        Some("message") => &record["content"],
+        _ => return vec![],
+    };
+    blocks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| {
+            let url = match block["type"].as_str() {
+                Some("image") if block["source"]["type"] == "base64" => {
+                    let source = &block["source"];
+                    source["media_type"]
+                        .as_str()
+                        .zip(source["data"].as_str())
+                        .map(|(mime, data)| format!("data:{mime};base64,{data}"))
+                }
+                Some("image" | "image_url" | "input_image") => block["image_url"]["url"]
+                    .as_str()
+                    .or_else(|| block["image_url"].as_str())
+                    .or_else(|| block["url"].as_str())
+                    .map(str::to_owned),
+                _ if record["type"] == "event_msg" => block.as_str().map(str::to_owned),
+                _ => return None,
+            };
+            Some(url.filter(|url| {
+                let Some((mime, data)) = url.split_once(";base64,") else {
+                    return false;
+                };
+                let valid = match mime {
+                    "data:image/png" => data.starts_with("iVBORw0KGgo"),
+                    "data:image/jpeg" => data.starts_with("/9j/"),
+                    "data:image/webp" => data.starts_with("UklGR"),
+                    "data:image/gif" => data.starts_with("R0lGOD"),
+                    _ => false,
+                };
+                valid
+                    && data
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            }))
+        })
+        .collect()
+}
+
 fn internal(v: &Value) -> bool {
     v["isMeta"] == true
         || v["isSidechain"] == true
@@ -310,6 +364,7 @@ pub(crate) fn message(v: &Value, codex: bool) -> Option<Message> {
     Some(Message {
         role,
         content: mask(s),
+        images: vec![],
         at: crate::session_trace::timestamp(&v["timestamp"]).or_else(|| v["time"].as_i64()),
         progress: false,
         widget: None,
@@ -336,6 +391,7 @@ fn workbuddy_thinking(v: &Value) -> Option<Message> {
     Some(Message {
         role: Role::Assistant,
         content: String::new(),
+        images: vec![],
         at: crate::session_trace::timestamp(&v["timestamp"]),
         progress: false,
         widget: None,
@@ -457,6 +513,10 @@ pub fn history(home: &Path, session: &LocalSession) -> io::Result<History> {
                 *body = body.chars().take(16000).collect();
                 result.partial = true;
             }
+            // Binary payloads are bounded by visit_records, separate from the text budget.
+            if m.role == Role::User && m.content.contains("[Attachment: ") {
+                m.images = request_images(v);
+            }
             // Some Codex versions record the same visible message in both envelopes.
             let response = v["type"] == "response_item";
             if agent == "codex"
@@ -466,6 +526,11 @@ pub fn history(home: &Path, session: &LocalSession) -> io::Result<History> {
                     .back()
                     .is_some_and(|last| last.role == m.role && last.content == m.content)
             {
+                if let Some(last) = result.messages.back_mut() {
+                    if last.images.iter().all(Option::is_none) {
+                        last.images = m.images;
+                    }
+                }
                 previous_source = None;
                 if progress_boundary(v, true) {
                     boundary = result.messages.len();
@@ -882,6 +947,47 @@ mod tests {
         fs::write(path.join("one.jsonl"), lines.join("\n")).unwrap();
         let session = crate::discover_local_sessions(dir.path()).remove(0);
         history(dir.path(), &session).unwrap()
+    }
+
+    #[test]
+    fn request_images_are_inline_only_and_follow_visible_user_turns() {
+        let text = "Look\n\n[Attachment: image.png]";
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        let history = read_turn(
+            ".workbuddy/projects",
+            &[
+                json!({"type":"message","role":"user","content":[
+                    {"type":"input_text","text":text},
+                    {"type":"input_image","image_url":png},
+                    {"type":"image_url","image_url":{"url":"https://example.invalid/private"}},
+                    {"type":"tool_result","content":[{"type":"image","url":png}]}
+                ]}),
+                json!({"type":"message","role":"assistant","content":[
+                    {"type":"output_text","text":text},{"type":"input_image","image_url":png}
+                ]}),
+            ],
+        );
+        assert_eq!(history.messages[0].images, [Some(png.to_owned()), None]);
+        assert!(history.messages[1].images.is_empty());
+        let history = read_turn(
+            ".claude/projects",
+            &[json!({"type":"user","message":{"role":"user","content":[
+                {"type":"text","text":text},
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}
+            ]}})],
+        );
+        assert_eq!(history.messages[0].images, [Some(png.to_owned())]);
+        let history = read_turn(
+            ".codex/sessions",
+            &[
+                json!({"type":"event_msg","payload":{"type":"user_message","message":text}}),
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+                    {"type":"input_text","text":text},{"type":"input_image","image_url":png}
+                ]}}),
+            ],
+        );
+        assert_eq!(history.messages.len(), 1);
+        assert_eq!(history.messages[0].images, [Some(png.to_owned())]);
     }
 
     #[test]

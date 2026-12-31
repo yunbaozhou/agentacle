@@ -3,9 +3,25 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import postcss from "postcss";
 import { sessionGroups, visibleSessions } from "../src/components/dashboard/chat-groups.ts";
+import { localReference } from "../src/components/dashboard/chat-reference.ts";
 import { followUpRoute, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
 
 const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+
+test("chat references decode Windows Markdown paths and preserve encoded filename characters", () => {
+  for (const href of ["E:%5Cout%5C图%20%231.png", "E:\\out\\图 %231.png", "file://E:/out/图%20%231.png"]) {
+    assert.deepEqual(localReference(href), { path: "E:/out/图 #1.png", line: 0 });
+  }
+  assert.deepEqual(localReference("file:///E:/out/page.html?view=1#L7"), { path: "/E:/out/page.html", line: 7 });
+  assert.deepEqual(localReference("file://localhost/tmp/a.svg"), { path: "/tmp/a.svg", line: 0 });
+  assert.deepEqual(localReference("src/app.ts:3:5"), { path: "src/app.ts", line: 3 });
+});
+
+test("chat references reject network shares, device paths and non-file schemes", () => {
+  for (const href of ["file://server/share/a.png", "//server/share", "%5C%5Cserver%5Cshare", "file:////server/share", "javascript:alert(1)", "data:text/plain,abc", "\\\\?\\C:\\test"]) {
+    assert.equal(localReference(href), undefined);
+  }
+});
 
 test("projects keep sessions across dates in one list in activity order", () => {
   const row = (id, path, day = 1) => ({ id, path, date: new Date(2026, 0, day), s: {} });
@@ -100,6 +116,27 @@ test("busy status is refreshed before routing and idle sessions send directly", 
   assert.equal(followUpRoute({ reason: "codexLocked" }, false, false, true, false), "queue");
   assert.equal(followUpRoute(completed, false, false, false, true), "live");
   assert.equal(followUpRoute(completed, false, true, false, false), "defer");
+});
+
+test("request attachment cards can grow beyond the message action button size", () => {
+  const css = postcss.parse(source("components/dashboard/session-chat.css"));
+  const card = css.nodes.find(node => node.selector === ".sc-request-files button");
+  const image = css.nodes.find(node => node.selector === ".sc-request-files img");
+  assert.match(card.toString(), /height:\s*auto/);
+  assert.match(card.toString(), /width:\s*auto/);
+  assert.match(image.toString(), /object-fit:\s*contain/);
+});
+
+test("the file reader shares workspace width with the conversation and composer", () => {
+  const chat = source("components/dashboard/session-chat.tsx");
+  const reader = source("components/dashboard/chat-text.tsx");
+  assert.match(chat, /<ChatWorkspace\b[\s\S]*?<footer>[\s\S]*?<\/ChatWorkspace>/);
+  assert.match(reader, /<main>[\s\S]*?<\/main>[\s\S]*?role="separator"[\s\S]*?className="sc-reader"/);
+  assert.doesNotMatch(reader, /<Sheet\b|<Dialog\b|createPortal\(/);
+  const css = postcss.parse(source("components/dashboard/session-chat.css"));
+  const panel = css.nodes.find(rule => rule.selector === ".sc-reader");
+  assert.ok(panel);
+  assert.doesNotMatch(panel.toString(), /position:\s*(fixed|absolute)/);
 });
 
 test("the active chat status uses only the looping octopus", () => {
