@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
@@ -12,6 +12,7 @@ import appIcon from "@/assets/agentacle-logos/octopus-v6-coral.svg";
 import runningIcon from "@/assets/agentacle-logos/octopus-v6-running.svg";
 import { ComposerPet } from "../composer-pet";
 import { ChatText, CopyText, ReferenceTarget } from "./chat-text";
+import { sessionGroups, visibleSessions } from "./chat-groups";
 import { followUpRoute, waitingForReply } from "./chat-waiting";
 import { ActivitySummary, FileChange } from "./chat-activity";
 import type { ChatActivity, ChatPlan } from "@/lib/v2-api";
@@ -177,22 +178,6 @@ async function loadSessions(refresh = false) {
   }));
 }
 
-function projectKey({ s, id }: { s: LabeledSession; id: string }, selected: Set<string>) {
-  return s.group ? "custom:" + s.group :
-    !automaticFolder(s) && selected.has(s.projectId) ? s.projectId : id;
-}
-
-function byProject<T extends { s: LabeledSession; id: string }>(items: T[], selected: Set<string>) {
-  const projects = new Map<string, T[]>();
-  for (const item of items) {
-    const id = projectKey(item, selected);
-    const group = projects.get(id);
-    if (group) group.push(item);
-    else projects.set(id, [item]);
-  }
-  return [...projects];
-}
-
 function uniqueSessions(rows: ChatSession[]) {
   // Discovery lists newest first. Duplicate React keys can leave stale rows after filtering.
   const seen = new Set<string>();
@@ -259,7 +244,6 @@ function draftTitle(session: ChatSession, thread?: Thread) {
 // reports it back (a cancelled prompt, a history that is cut off).
 const sentTimeout = 120_000;
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 function decisionPhase(status: { health: string; phase: string } | undefined, thread?: Thread) {
   if (thread?.run && !thread.submittingQueue) {
@@ -283,13 +267,6 @@ function executionLabel(thread: Thread, external?: WorkbenchSession) {
   if (external.phase === "running_tool") return "chat.tool";
   if (external.phase === "retrying") return "widgetPhase.retrying";
   return "widgetPhase.running";
-}
-
-function groupFor(date: Date, now: Date) {
-  if (date.toDateString() === now.toDateString()) return "today";
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  return date.toDateString() === yesterday.toDateString() ? "yesterday" : "earlier";
 }
 
 // A native CLI may flush the prompt before the answer, or both after it exits.
@@ -498,6 +475,25 @@ function Message({ message, name, agent, status, original, onTrace }: {
   </article>;
 }
 
+function SessionRows<T extends { id: string }>({ rows, active, children }: {
+  rows: T[]; active: string; children: (item: T) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [pages, setPages] = useState(0);
+  const { visible, remaining } = visibleSessions(rows, active, pages);
+  return <>
+    {visible.map(children)}
+    {(remaining > 0 || pages > 0) && <div className="sc-session-pages">
+      {remaining > 0 && <button type="button" onClick={() => setPages(n => n + 1)}>
+        <ChevronRight size={13} className="rotate-90"/>{t("chat.showMore", { remaining })}
+      </button>}
+      {pages > 0 && <button type="button" onClick={() => setPages(0)}>
+        <ChevronRight size={13} className="-rotate-90"/>{t("chat.showLess")}
+      </button>}
+    </div>}
+  </>;
+}
+
 // Closing hides this window. Drafts stay in memory only.
 export function SessionChat() {
   useTheme();
@@ -514,7 +510,8 @@ export function SessionChat() {
   const [value, setValue] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [agentFilter, setAgentFilter] = useState("");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ all: true });
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ all: true, otherSessions: false });
+  const [selectionGroup, setSelectionGroup] = useState("");
   const [openRequest, setOpenRequest] = useState(0);
   const [removed, setRemoved] = useState(() => readKeys(removedKey));
   const [folders, setFolders] = useState(() => readKeys(projectsKey));
@@ -647,6 +644,7 @@ export function SessionChat() {
         setTraceOpen(false);
         terminalOf.current = target.sessionId.startsWith("cli-session-") ? target.sessionId : undefined;
         select(keyOf(target));
+        setSelectionGroup("");
         setOpenRequest(n => n + 1);
         setAgentFilter("");
         filter("");
@@ -786,7 +784,6 @@ export function SessionChat() {
   const source = repeatedError ? historyMessages.slice(0, -1) : historyMessages;
   const messages: DisplayMessage[] = withPending(source, state.last);
   const name = row ? names[row.agentId] ?? row.agentId : "";
-  const now = new Date();
   const agents = [...new Set([...rows.map(s => s.agentId), "deepseek-harness"])].sort();
   const activeAgent = agents.includes(agentFilter) ? agentFilter : "";
   const filtered = rows.filter(s => (!activeAgent || s.agentId === activeAgent) &&
@@ -804,22 +801,16 @@ export function SessionChat() {
       const signal = waiting ? "amber" : thread?.run ? "blue" : outcome === "failed" ? "red" : outcome === "completed" ? "green" :
         outcome === "cancelled" ? "gray" : status?.health ?? "gray";
       const phase = waiting ? "queued" : thread?.run ? "running" : outcome ?? status?.phase ?? "unknown";
-      return { s, id, date, signal: prompt ? "amber" : signal, phase: prompt ?? phase, prompt };
+      const unsent = !!thread?.fresh && !thread.updated;
+      return { s, id, date, unsent, signal: prompt ? "amber" : signal, phase: prompt ?? phase, prompt };
     }).sort((a,b) => b.date.getTime() - a.date.getTime());
-  const groups: Record<"decisions" | "pinned" | "removed" | ReturnType<typeof groupFor>, typeof filtered> = {
-    decisions: [], pinned: [], today: [], yesterday: [], earlier: [], removed: [],
-  };
-  let activeGroup = "";
-  let activeFolder = "";
-  for (const item of filtered) {
-    const group = item.prompt ? "decisions" : hidden.has(item.id) ? "removed" : item.s.pinned ? "pinned" : groupFor(item.date, now);
-    groups[group].push(item);
-    if (item.id === key) {
-      activeGroup = group;
-      const path = projectKey(item, groupedPaths);
-      if (item.s.group || groupedPaths.has(path)) activeFolder = JSON.stringify([group, path]);
-    }
-  }
+  const groups = sessionGroups(filtered, hidden, ({ s }) => s.group ? "custom:" + s.group :
+    !automaticFolder(s) && groupedPaths.has(s.projectId) ? s.projectId : undefined);
+  const active = groups.find(group => group.id === selectionGroup && group.rows.some(item => item.id === key))
+    ?? groups.find(group => group.rows.some(item => item.id === key));
+  const child = active && [...active.children.values()].find(section => section.rows.some(item => item.id === key));
+  const activeGroup = active?.id ?? "";
+  const activeFolder = child?.path ? child.id : "";
   const folds = query || activeAgent ? collapsedMatches : collapsed;
   const updateFolds = query || activeAgent ? setCollapsedMatches : setCollapsed;
   const isExpanded = (id: string) => !(folds[id] ?? folds.all);
@@ -838,10 +829,40 @@ export function SessionChat() {
   useLayoutEffect(() => {
     if (rowVisible) activeRow.current?.scrollIntoView({ block: "nearest" });
   }, [key, openRequest, activeGroup, activeFolder, rowVisible, showList, activeAgent]);
-  const anyExpanded = Object.entries(groups).some(([id, items]) => items.length && isExpanded(id));
+  const anyExpanded = groups.some(group => isExpanded(group.id));
   const foldLabel = t(anyExpanded ? "chat.collapseAll" : "chat.expandAll");
   function toggleFold(id: string) {
     updateFolds(prev => ({ ...prev, [id]: !(prev[id] ?? prev.all) }));
+  }
+  function sectionHeader({id: folder, path, label, rows: children}: {id: string; path?: string; label?: string; rows: typeof filtered}, section: string) {
+    const open = isExpanded(folder);
+    if (label) return <h2>
+      <button type="button" className="sc-group" aria-expanded={open} onClick={() => toggleFold(folder)}>
+        <ChevronRight size={14} className={open ? "rotate-90" : ""} aria-hidden="true"/>
+        {t("chat." + label)}
+        <span className="ml-auto tabular-nums">{children.length}</span>
+      </button>
+    </h2>;
+    if (!path) return null;
+    const custom = children[0].s.group;
+    const source = children.find(item => !item.s.terminal && item.s.claudeDesktop !== "missing")?.s;
+    const title = custom || children[0].s.projectName;
+    return <div className="sc-folder">
+      <button className="sc-group" aria-expanded={open} title={path}
+        onClick={() => toggleFold(folder)}>
+        <ChevronRight size={13} className={open ? "rotate-90" : ""}/>
+        <Folder size={14}/><strong>{title}</strong>
+        <span className="ml-auto tabular-nums">{children.length}</span>
+      </button>
+      {!custom && source && section !== "removed" && <>
+        <button className="sc-icon" title={t("chat.newIn", { path })}
+          aria-label={t("chat.newIn", { path })} onClick={() => createIn(source)}><Plus size={15}/></button>
+        <button className="sc-icon" title={t("chat.openFolder")} aria-label={t("chat.openFolder")}
+          onClick={() => void v2Api.chatOpenProject(source).catch(() => toast.error(t("chat.directory")))}>
+          <FolderOpen size={15}/>
+        </button>
+      </>}
+    </div>;
   }
   const running = !!state.run;
   const workbuddy = !state.fresh && row?.agentId === "workbuddy" && view?.reason === "workbuddyOpen";
@@ -928,7 +949,8 @@ export function SessionChat() {
       }
     } finally { patch({ reading: false }); }
   }
-  function choose(s: ChatSession) {
+  function choose(s: ChatSession, group = "") {
+    setSelectionGroup(group);
     select(keyOf(s));
     setList(false);
     confirm(false);
@@ -1391,61 +1413,36 @@ export function SessionChat() {
             <button disabled={!checked.length} onClick={() => archive(checked)}>{t("chat.archive")}</button>
             <button onClick={() => setBatch(undefined)}>{t("chat.cancel")}</button></div>}
           <nav key={activeAgent}>
-            {Object.entries(groups).map(([group, items]) => {
-              if (!items.length) return null;
-              const expanded = isExpanded(group);
-              return <div key={group} data-group={group}>
-                <h2>
-                  <button type="button" className="sc-group" aria-expanded={expanded}
-                    onClick={() => toggleFold(group)}>
-                    <ChevronRight size={14} className={expanded ? "rotate-90" : ""} aria-hidden="true"/>
-                    {t("chat." + group)}
-                    <span className="ml-auto tabular-nums">{items.length}</span>
-                  </button>
-                </h2>
-                {expanded && byProject(items, groupedPaths).map(([path, children]) => {
-                  const custom = children[0].s.group;
-                  const grouped = !!custom || groupedPaths.has(path);
-                  const folder = JSON.stringify([group, path]);
-                  const open = !grouped || isExpanded(folder);
-                  const source = children.find(item => !item.s.terminal && item.s.claudeDesktop !== "missing")?.s;
-                  const title = custom || children[0].s.projectName;
-                  return <div key={path} className="sc-project">
-                    {grouped && <div className="sc-folder">
-                      <button className="sc-group" aria-expanded={open} title={path}
-                        onClick={() => toggleFold(folder)}>
-                        <ChevronRight size={13} className={open ? "rotate-90" : ""}/>
-                        <Folder size={14}/><strong>{title}</strong>
-                        <span className="ml-auto tabular-nums">{children.length}</span>
-                      </button>
-                      {!custom && source && group !== "removed" && <>
-                        <button className="sc-icon" title={t("chat.newIn", { path })}
-                          aria-label={t("chat.newIn", { path })} onClick={() => createIn(source)}><Plus size={15}/></button>
-                        <button className="sc-icon" title={t("chat.openFolder")} aria-label={t("chat.openFolder")}
-                          onClick={() => void v2Api.chatOpenProject(source).catch(() => toast.error(t("chat.directory")))}>
-                          <FolderOpen size={15}/>
-                        </button>
-                      </>}
-                    </div>}
-                    {open && children.map(({ s, id, date, signal, phase, prompt }) => {
+            {groups.map(group => {
+              return <div key={group.id} data-group={group.label} className={group.path ? "sc-project" : undefined}>
+                {sectionHeader(group, group.id)}
+                {isExpanded(group.id) && [...group.children.values()].map(section => {
+                  const open = !section.path || isExpanded(section.id);
+                  return <div key={section.id} className={section.path ? "sc-project" : undefined}>
+                    {sectionHeader(section, group.id)}
+                    {open && <SessionRows rows={section.rows} active={key} key={query}>{({ s, id, signal, phase, prompt }) => {
                       const label = t(phase === "queued" ? "chat.queued" : phase === "failed" ? "chat.errorLabel" : "widgetPhase." + phase, {defaultValue: phase});
                       const busy = !!(prompt || threads[id]?.run || threads[id]?.deferred || threads[id]?.sending || threads[id]?.reading);
                       const canTrace = !threads[id]?.fresh && !s.terminal && !(id === key && view?.terminal);
                       const target = id === key ? currentTarget : sessionTarget(id, !!prompt);
                       const title = s.title || (temporaryChat(s) ? t("chat.temporaryChat") : automaticFolder(s) ? sessionLabel(s.sessionId) : s.projectName);
-                      return <div className="sc-item" key={id} data-menu={menu === id}>
+                      const menuKey = JSON.stringify([group.id, id]);
+                      const projectName = group.label === "otherSessions" && !automaticFolder(s) && groupedPaths.has(s.projectId)
+                        ? s.projectName : undefined;
+                      return <div className="sc-item" key={id} data-menu={menu === menuKey}>
                         {batch && <input type="checkbox" aria-label={title} checked={batch.has(id)} disabled={busy || s.claudeDesktop === "missing"}
                           onChange={() => { const next = new Set(batch); if (next.has(id)) next.delete(id); else next.add(id); setBatch(next); }}/>}
-                        <button className="sc-select" ref={id === key ? activeRow : undefined} aria-current={id === key} onClick={() => choose(s)}
+                        <button className="sc-select" ref={id === key && group.id === activeGroup ? activeRow : undefined}
+                          aria-current={id === key} onClick={() => choose(s, group.id)}
                           data-signal={signal} data-phase={phase}
                           title={[title, s.projectId, s.sessionId, label].filter(Boolean).join("\n")}>
                           <span className="sc-avatar"><Logo id={s.agentId}/>
                             <span className="sc-light" key={phase} role="img" aria-label={label} title={label}/>
                           </span>
                           <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
-                          <time dateTime={date.toISOString()} title={date.toLocaleString()}>{clock.format(date)}</time>
+                          {projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
                         </button>
-                        {!batch && s.claudeDesktop !== "missing" && <Popover.Root open={menu === id} onOpenChange={open => setMenu(open ? id : "")}>
+                        {!batch && s.claudeDesktop !== "missing" && <Popover.Root open={menu === menuKey} onOpenChange={open => setMenu(open ? menuKey : "")}>
                           <Popover.Trigger asChild><button className="sc-icon sc-more" aria-label={t("chat.more")}><Ellipsis size={17}/></button></Popover.Trigger>
                           <Popover.Portal><Popover.Content className="rd-app sc-menu" side="right" sideOffset={16} align="start" collisionPadding={10}
                             onCloseAutoFocus={event => { if (action) event.preventDefault(); }}>
@@ -1470,7 +1467,7 @@ export function SessionChat() {
                           </Popover.Content></Popover.Portal>
                         </Popover.Root>}
                       </div>;
-                    })}
+                    }}</SessionRows>}
                   </div>;
                 })}
               </div>;

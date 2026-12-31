@@ -2,9 +2,67 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import postcss from "postcss";
+import { sessionGroups, visibleSessions } from "../src/components/dashboard/chat-groups.ts";
 import { followUpRoute, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
 
 const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+
+test("projects keep sessions across dates in one list in activity order", () => {
+  const row = (id, path, day = 1) => ({ id, path, date: new Date(2026, 0, day), s: {} });
+  const [recent, ...groups] = sessionGroups([
+    row("1", "/a/app"), row("2", "/b/app"), row("3", "/a/app", 0), row("4", "/a/app", -1),
+  ], new Set(), item => item.path);
+  assert.deepEqual(groups.map(g => g.path), ["/a/app", "/b/app"]);
+  assert.deepEqual(recent.rows.map(r => r.id), ["1", "2", "3", "4"]);
+  assert.equal(recent.rows[0], groups[0].rows[0]);
+  assert.equal(groups[0].children.size, 1);
+  assert.deepEqual([...groups[0].children.values()][0].rows.map(r => r.id), ["1", "3", "4"]);
+});
+
+test("Recent merges ungrouped and project sessions in activity order", () => {
+  const groups = sessionGroups([
+    { id: "new", s: {} }, { id: "project", s: {}, path: "/app" }, { id: "old", s: {} },
+  ], new Set(), item => item.path);
+  assert.equal(groups.length, 2);
+  const recent = groups.find(group => group.label === "otherSessions");
+  assert.deepEqual(recent.rows.map(row => row.id), ["new", "project", "old"]);
+  assert.equal(recent.children.size, 1);
+});
+
+test("long lists expand in batches and keep a distant selection visible once", () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: String(i) }));
+  assert.deepEqual(visibleSessions(rows.slice(0, 5), "", 0), { visible: rows.slice(0, 5), remaining: 0 });
+  assert.equal(visibleSessions(rows, "", 0).remaining, 15);
+  assert.deepEqual(visibleSessions(rows, "12", 1), { visible: rows.slice(0, 15), remaining: 5 });
+  assert.deepEqual(visibleSessions(rows, "12", 2), { visible: rows, remaining: 0 });
+  assert.deepEqual(visibleSessions(rows, "12", 0), { visible: [...rows.slice(0, 5), rows[12]], remaining: 14 });
+});
+
+test("Recent stays above decisions, pinned sessions and custom folders", () => {
+  const date = new Date();
+  const row = { date, s: { pinned: true } };
+  const groups = sessionGroups([
+    { ...row, id: "hidden" }, { ...row, id: "pin" }, { ...row, id: "ask", prompt: true },
+    { id: "custom", date, s: {} }, { id: "temporary", date, s: {} },
+  ], new Set(["hidden"]), item => item.id === "temporary" ? undefined : "custom:work");
+  assert.deepEqual(groups.map(g => g.label ?? g.path), ["otherSessions", "decisions", "pinned", "custom:work", "removed"]);
+  assert.deepEqual(groups[0].rows.map(r => r.id), ["custom", "temporary"]);
+  assert.equal(groups[0].rows[0], groups[3].rows[0]);
+});
+
+test("Recent includes active and finished work across agents and leaves drafts accessible elsewhere", () => {
+  const rows = [
+    { id: "blank", unsent: true, s: {} },
+    { id: "draft", unsent: true, path: "/app", s: {} },
+    { id: "running", path: "/app", s: { agentId: "claude" } },
+    { id: "failed", path: "/app", s: { agentId: "codex" } },
+    { id: "completed", s: { agentId: "workbuddy" } },
+  ];
+  const groups = sessionGroups(rows, new Set(), item => item.path);
+  assert.deepEqual(groups[0].rows, rows.slice(2));
+  assert.deepEqual(groups.find(g => g.label === "new").rows, [rows[0]]);
+  assert.deepEqual(groups.find(g => g.path === "/app").rows, rows.slice(1, 4));
+});
 
 test("follow-ups show thinking immediately and keep it across the user echo", () => {
   const previous = { health: "green", lastActivityAt: new Date(900).toISOString() };
