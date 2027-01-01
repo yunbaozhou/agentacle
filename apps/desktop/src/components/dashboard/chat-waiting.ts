@@ -1,4 +1,4 @@
-import type { ChatHistory, WorkbenchSession } from "@/lib/v2-api";
+import type { ChatHistory, ChatProgress, DecisionCard, WorkbenchSession } from "@/lib/v2-api";
 
 export function followUpRoute(
   view: ChatHistory | undefined,
@@ -13,6 +13,37 @@ export function followUpRoute(
   if (view?.reason === "busy") return "defer";
   if (codex && view?.reason === "codexLocked") return "queue";
   return "send";
+}
+
+interface ApprovalThread {
+  run?: string;
+  autoApprove?: boolean;
+  progress?: ChatProgress;
+}
+
+export function canAutoApprove(card: DecisionCard) {
+  return (card.kind === "command" || card.kind === "files") && card.choices.includes("accept");
+}
+
+export function manualCards(thread: ApprovalThread) {
+  const cards = thread.run ? thread.progress?.cards : undefined;
+  return thread.autoApprove ? cards?.filter(card => !canAutoApprove(card)) : cards;
+}
+
+// Each progress update can repeat the entire pending list, including requests
+// already sent but not yet acknowledged. Retain IDs only while they are pending.
+export function syncApprovals(threads: Record<string, ApprovalThread>, sent: Set<string>,
+  approve: (key: string, run: string, id: string) => void) {
+  const pending = new Set<string>();
+  for (const [key, thread] of Object.entries(threads)) {
+    if (!thread.run || !thread.autoApprove) continue;
+    for (const card of thread.progress?.cards ?? []) {
+      if (!canAutoApprove(card)) continue;
+      pending.add(card.id);
+      if (!sent.has(card.id)) approve(key, thread.run, card.id);
+    }
+  }
+  return pending;
 }
 
 interface Delivery {

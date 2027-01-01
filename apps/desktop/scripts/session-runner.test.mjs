@@ -4,9 +4,49 @@ import test from "node:test";
 import postcss from "postcss";
 import { sessionGroups, visibleSessions } from "../src/components/dashboard/chat-groups.ts";
 import { localReference } from "../src/components/dashboard/chat-reference.ts";
-import { followUpRoute, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
+import { followUpRoute, manualCards, syncApprovals, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
 
 const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+
+test("session approval drains pending and later commands and edits once, leaving all other decisions visible", () => {
+  const command = { id: "cmd", kind: "command", choices: ["accept", "cancel"] };
+  const files = { ...command, id: "edit", kind: "files" };
+  const manual = [
+    { ...command, id: "restricted", choices: ["decline", "cancel"] },
+    { ...files, id: "unsupported", choices: ["acceptForSession"] },
+    { id: "ask", kind: "question", choices: ["answer", "skip"] },
+    { ...command, id: "tool", kind: "tool" },
+  ];
+  const cards = [command, ...manual, files];
+  const chat = { run: "first", progress: { cards } };
+  const threads = { chat, other: { run: "other", progress: { cards: [{ ...command, id: "other" }] } } };
+  const calls = [];
+  let sent = new Set();
+  const sync = () => { sent = syncApprovals(threads, sent, (...args) => calls.push(args)); };
+  sync();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(manualCards(chat), cards);
+  chat.autoApprove = true;
+  sync();
+  assert.deepEqual(manualCards(chat), manual);
+  chat.progress.cards = [...cards, { ...command, id: "late" }];
+  sync();
+  sync();
+  assert.deepEqual(calls, [["chat", "first", "cmd"], ["chat", "first", "edit"], ["chat", "first", "late"]]);
+  chat.run = undefined;
+  sync();
+  assert.equal(sent.size, 0);
+  assert.equal(manualCards(chat), undefined);
+  chat.run = "second";
+  chat.progress.cards = [{ ...files, id: "next" }];
+  sync();
+  assert.deepEqual(calls.at(-1), ["chat", "second", "next"]);
+  chat.autoApprove = false;
+  chat.progress.cards = [command];
+  sync();
+  assert.equal(calls.length, 4);
+  assert.deepEqual(manualCards(chat), [command]);
+});
 
 test("chat references decode Windows Markdown paths and preserve encoded filename characters", () => {
   for (const href of ["E:%5Cout%5C图%20%231.png", "E:\\out\\图 %231.png", "file://E:/out/图%20%231.png"]) {

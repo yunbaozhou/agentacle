@@ -120,11 +120,17 @@ export function SessionDecision({ card, run, agent }: { card: DecisionCard; run:
     <h3><Icon size={16}/>{agent} · {title}</h3>
     {card.reason && <p>{card.reason}</p>}
     {card.detail && <pre tabIndex={0}>{card.detail}</pre>}
-    {!card.detail && !card.questions.length && <p>{t("decision.restricted")}</p>}
+    {!card.choices.length || (!card.detail && !card.questions.length) ? <p>{t("decision.restricted")}</p> : null}
     {card.questions.map((q, i) => <QuestionField key={i} q={q} name={card.id + "-" + i}
       busy={busy} value={answers[i]} change={text => answer(i, text)}/>)}
     {error && <p className="sc-error" role="alert">{t("decision." + error)}</p>}
-    <div>{card.choices.map(choice => <Button key={choice} size="sm"
+    <div>{!card.choices.length && <Button size="sm" variant="outline" disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try { await v2Api.chatStop(run); }
+        catch { setBusy(false); setError("expired"); }
+      }}>{t("decision.cancel")}</Button>}
+    {card.choices.map(choice => <Button key={choice} size="sm"
       variant={choice === "accept" || choice === "answer" ? "default" : "outline"}
       disabled={busy || (choice === "answer" && answers.some(text => !text.trim()))}
       onClick={() => void submit(choice)}>{t("decision." + choice)}</Button>)}</div>
