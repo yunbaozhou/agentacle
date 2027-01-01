@@ -209,7 +209,6 @@ interface Thread {
   reading?: boolean;
   draft?: string;
   fresh?: boolean;
-  consent?: string;
   autoApprove?: boolean;
   error?: string;
   attempt?: ChatProgress & { images?: string[] };
@@ -532,10 +531,9 @@ export function SessionChat() {
       });
     });
   }, [threads]);
-  const [confirming, confirm] = useState<false | "send" | "queue" | "live" | "defer">(false);
   const dispatched = useRef<Thread["deferred"]>();
   const [checking, setChecking] = useState<{
-    key: string; selection: string; draft?: string; files?: ChatAttachment[]; ready?: boolean;
+    key: string; selection: string; route: "queue" | "defer"; draft?: string; files?: ChatAttachment[]; ready?: boolean;
   }>();
   const [refreshing, setRefreshing] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -594,7 +592,7 @@ export function SessionChat() {
         else next[source] = { workbuddyModel: current.workbuddyModel, queued: current.queued, sent: current.sent };
         next[destination] = {
           workbuddyModel: current.workbuddyModel, draft: current.draft, files: current.files,
-          consent: current.consent, deferred: current.deferred, autoApprove: current.autoApprove,
+          deferred: current.deferred, autoApprove: current.autoApprove,
           error: current.error === "notIndexed" ? undefined : current.error, last: current.last,
           updated: current.updated, outcome: current.outcome,
         };
@@ -662,7 +660,6 @@ export function SessionChat() {
         setAgentFilter("");
         filter("");
         setList(false);
-        confirm(false);
       }
       void client.invalidateQueries({ queryKey: ["chat-sessions"] });
     };
@@ -670,7 +667,6 @@ export function SessionChat() {
     const unlisten = getCurrentWebviewWindow().listen("chat-open", () => void receive().catch(failed));
     const onHide = getCurrentWebviewWindow().listen("chat-hidden", () => {
       setChecking(undefined);
-      confirm(false);
       setThreads(prev => Object.fromEntries(Object.entries(prev).map(([id, thread]) =>
         [id, thread.deferred || thread.autoApprove
           ? { ...thread, deferred: undefined, autoApprove: undefined } : thread])));
@@ -702,12 +698,12 @@ export function SessionChat() {
   const history = useQuery({
     queryKey: historyKey(key), queryFn: () => v2Api.chatHistory(row!),
     enabled: !!row && !missingDesktop && !state.run, retry: false,
-    refetchInterval: query => !state.fresh && !confirming && (state.deferred || state.awaitingSince) ? 1000 :
+    refetchInterval: query => !state.fresh && (state.deferred || state.awaitingSince) ? 1000 :
       query.state.data?.codexQuestion && !state.fresh ? 1800 :
-      !confirming && !state.fresh && (external?.health === "blue" ||
+      !state.fresh && (external?.health === "blue" ||
       ["busy", "codexLocked", "workbuddyOpen"].includes(query.state.data?.reason ?? "") ||
       state.queued?.length || state.sent?.length) ? 5000 : false,
-    refetchOnWindowFocus: !confirming,
+    refetchOnWindowFocus: true,
   });
   const view = missingDesktop ? undefined : history.data;
   // A short turn in Desktop can start and finish between monitor polls.
@@ -715,12 +711,12 @@ export function SessionChat() {
   const previousActivity = useRef<{ key: string; at?: string }>();
   useEffect(() => {
     const previous = previousActivity.current;
-    if (confirming || state.run) return;
+    if (state.run) return;
     previousActivity.current = { key, at: desktopActivity };
     if (desktopActivity && previous?.key === key && previous.at !== desktopActivity && !state.fresh) {
       void client.invalidateQueries({ queryKey: historyKey(key) });
     }
-  }, [client, key, desktopActivity, confirming, state.run, state.fresh]);
+  }, [client, key, desktopActivity, state.run, state.fresh]);
   const decision = !state.fresh && !state.run
     ? decisionPhase(monitor.isError ? undefined : external) ?? (view?.codexQuestion ? "waiting_for_input" : undefined)
     : undefined;
@@ -764,10 +760,10 @@ export function SessionChat() {
     return () => observer.disconnect();
   }, [hasView]);
   useEffect(() => {
-    if (key && !state.run && !state.fresh && !confirming) {
+    if (key && !state.run && !state.fresh) {
       void client.invalidateQueries({ queryKey: historyKey(key) });
     }
-  }, [client, key, row?.terminalId, row?.lastActivityAt, external?.phase, external?.lastActivityAt, state.run, state.fresh, confirming]);
+  }, [client, key, row?.terminalId, row?.lastActivityAt, external?.phase, external?.lastActivityAt, state.run, state.fresh]);
   const modelOptions = row?.agentId === "workbuddy" && !liveLink ? view?.workbuddyModels ?? [] : [];
   const selectedModel = state.workbuddyModel ?? view?.workbuddyModel ?? (state.fresh ? "" : undefined);
   const model = selectedModel && modelOptions.includes(selectedModel) ? selectedModel : undefined;
@@ -824,33 +820,25 @@ export function SessionChat() {
     !automaticFolder(s) && groupedPaths.has(s.projectId) ? s.projectId : undefined);
   const active = groups.find(group => group.id === selectionGroup && group.rows.some(item => item.id === key))
     ?? groups.find(group => group.rows.some(item => item.id === key));
-  const child = active && [...active.children.values()].find(section => section.rows.some(item => item.id === key));
   const activeGroup = active?.id ?? "";
-  const activeFolder = child?.path ? child.id : "";
   const folds = query || activeAgent ? collapsedMatches : collapsed;
   const updateFolds = query || activeAgent ? setCollapsedMatches : setCollapsed;
   const isExpanded = (id: string) => !(folds[id] ?? folds.all);
   // Reveal on navigation or regrouping, without undoing manual folds on polling.
   useLayoutEffect(() => {
     if (!activeGroup) return;
-    updateFolds(prev => {
-      const closed = (id: string) => prev[id] ?? prev.all;
-      if (!closed(activeGroup) && !(activeFolder && closed(activeFolder))) return prev;
-      const next = { ...prev, [activeGroup]: false };
-      if (activeFolder) next[activeFolder] = false;
-      return next;
-    });
-  }, [key, openRequest, activeGroup, activeFolder, updateFolds]);
-  const rowVisible = !!activeGroup && isExpanded(activeGroup) && (!activeFolder || isExpanded(activeFolder));
+    updateFolds(prev => (prev[activeGroup] ?? prev.all) ? { ...prev, [activeGroup]: false } : prev);
+  }, [key, openRequest, activeGroup, updateFolds]);
+  const rowVisible = !!activeGroup && isExpanded(activeGroup);
   useLayoutEffect(() => {
     if (rowVisible) activeRow.current?.scrollIntoView({ block: "nearest" });
-  }, [key, openRequest, activeGroup, activeFolder, rowVisible, showList, activeAgent]);
+  }, [key, openRequest, activeGroup, rowVisible, showList, activeAgent]);
   const anyExpanded = groups.some(group => isExpanded(group.id));
   const foldLabel = t(anyExpanded ? "chat.collapseAll" : "chat.expandAll");
   function toggleFold(id: string) {
     updateFolds(prev => ({ ...prev, [id]: !(prev[id] ?? prev.all) }));
   }
-  function sectionHeader({id: folder, path, label, rows: children}: {id: string; path?: string; label?: string; rows: typeof filtered}, section: string) {
+  function sectionHeader({id: folder, path, label, rows: children}: {id: string; path?: string; label?: string; rows: typeof filtered}) {
     const open = isExpanded(folder);
     if (label) return <h2>
       <button type="button" className="sc-group" aria-expanded={open} onClick={() => toggleFold(folder)}>
@@ -870,7 +858,7 @@ export function SessionChat() {
         <Folder size={14}/><strong>{title}</strong>
         <span className="ml-auto tabular-nums">{children.length}</span>
       </button>
-      {!custom && source && section !== "removed" && <>
+      {!custom && source && <>
         <button className="sc-icon" title={t("chat.newIn", { path })}
           aria-label={t("chat.newIn", { path })} onClick={() => createIn(source)}><Plus size={15}/></button>
         <button className="sc-icon" title={t("chat.openFolder")} aria-label={t("chat.openFolder")}
@@ -890,8 +878,6 @@ export function SessionChat() {
   const plans = view?.plans ?? [];
   const plan = plans.find(p => p.id === runtimeId && (!binding || binding.providerId === p.providerId));
   const picked = plan?.models.find(m => m.id === modelId);
-  const consent = model ? JSON.stringify([view?.cwd, model]) :
-    !queue && !liveLink && runtimeId ? JSON.stringify([view?.cwd, runtimeId, plan?.providerId, modelId]) : view?.cwd;
   const workbuddyPlans: ChatPlan[] = modelOptions.length ? [{
     id: "workbuddy", name, providerId: "workbuddy", provider: name, isDefault: true,
     models: modelOptions.map(id => ({ id, name: id, code: id })),
@@ -934,7 +920,7 @@ export function SessionChat() {
     setThreads(prev => ({ ...prev, [key]: { ...prev[key], ...value } }));
   }
   async function attach(selectedFiles: File[]) {
-    if (!selectedFiles.length || !key || state.reading || running || confirming || state.deferred) return;
+    if (!selectedFiles.length || !key || state.reading || running || state.deferred) return;
     if (workbuddy) return toast.info(t("chat.workbuddyFiles"));
     patch({ reading: true });
     try {
@@ -969,7 +955,6 @@ export function SessionChat() {
     setSelectionGroup(group);
     select(keyOf(s));
     setList(false);
-    confirm(false);
     setTraceOpen(false);
   }
   function saveLabels(next: Record<string, SavedLabel>, bookmarking = false) {
@@ -1018,7 +1003,6 @@ export function SessionChat() {
       choose(targets[0]);
     } else if (targets.some(s => keyOf(s) === key)) {
       select(filtered.find(item => !next.has(item.s.token))?.id);
-      confirm(false);
       setTraceOpen(false);
     }
   }
@@ -1082,7 +1066,6 @@ export function SessionChat() {
   useLayoutEffect(() => {
     pinned.current = true;
     setChecking(undefined);
-    confirm(false);
     setAway(false);
     setPreview(undefined);
     setDragging(false);
@@ -1090,11 +1073,10 @@ export function SessionChat() {
   useLayoutEffect(() => {
     const el = scroll.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [showList, key, messages.length, state.progress, state.run, state.sending, state.sent, state.queued, confirming, state.last, state.error, external?.health, view]);
+  }, [showList, key, messages.length, state.progress, state.run, state.sending, state.sent, state.queued, state.last, state.error, external?.health, view]);
 
   async function refresh() {
     setRefreshing(true);
-    confirm(false);
     try {
       client.setQueryData(["chat-sessions"], await loadSessions(true));
       if (row && !missingDesktop && !running) {
@@ -1128,20 +1110,8 @@ export function SessionChat() {
     } finally { setOpening(false); }
   }
 
-  async function sendLive(accepted: boolean) {
+  async function sendLive() {
     if (!row || !view || !canSend) return;
-    if (accepted && confirming !== "live") {
-      confirm(false);
-      return;
-    }
-    // Typing into a terminal the user already runs starts nothing new, so
-    // only shared files need a second look.
-    if (!accepted && files.length) {
-      setPreview(undefined);
-      confirm("live");
-      return;
-    }
-    confirm(false);
     setPreview(undefined);
     const prompt = state.draft?.trim() ?? "";
     pinned.current = true;
@@ -1149,7 +1119,7 @@ export function SessionChat() {
     patch({ sending: true, awaitingSince: undefined, draft: "", error: undefined, attempt: undefined, last: undefined, outcome: undefined });
     try {
       const echo = await v2Api.chatLiveSend({
-        target: row, prompt, attachments: files, attachmentsConfirmed: !!files.length && accepted,
+        target: row, prompt, attachments: files, attachmentsConfirmed: !!files.length,
       });
       const sent = state.sent ?? [];
       patch({
@@ -1171,7 +1141,7 @@ export function SessionChat() {
   // retry a failed turn, or dispatch after a provider or directory change.
   useEffect(() => {
     const item = state.deferred;
-    if (!item || dispatched.current === item || running || state.created || history.isFetching || confirming) return;
+    if (!item || dispatched.current === item || running || state.created || history.isFetching) return;
     if (state.fresh || !view || item.selection !== selection || history.isError || liveLink || queue || files.length ||
         state.error || state.outcome === "cancelled" || state.outcome === "failed") {
       patch({ deferred: undefined, error: state.error ?? "deferPaused" });
@@ -1183,8 +1153,8 @@ export function SessionChat() {
       return;
     }
     dispatched.current = item;
-    void send(false, true);
-  }, [state.deferred, running, state.created, history.isFetching, history.isError, view, confirming,
+    void send("deferred");
+  }, [state.deferred, running, state.created, history.isFetching, history.isError, view,
     selection, liveLink, queue, files.length, state.error, state.outcome, decision, canSend, key]);
 
   // Re-evaluate the route with the refreshed query, never the pre-await render.
@@ -1192,18 +1162,19 @@ export function SessionChat() {
     if (!checking?.ready || checking.key !== key) return;
     setChecking(undefined);
     if (checking.draft !== state.draft || checking.files !== state.files || checking.selection !== selection ||
-        running || confirming || !canSend || state.deferred) {
-      patch({ error: "deferPaused" });
+        checking.route !== route || running || !canSend || state.deferred) {
+      patch({ error: checking.route === "queue" && route === "send" && canSend ? "queueChanged" : "deferPaused" });
       return;
     }
-    void send(false, false, true);
+    void send("checked");
   }, [checking, key]);
 
-  async function send(accepted = false, dispatch = false, checked = false) {
-    if (checking && !checked) return;
+  async function send(trigger: "composer" | "deferred" | "checked" = "composer") {
+    const dispatch = trigger === "deferred";
+    if (checking && trigger !== "checked") return;
     if (state.deferred && !dispatch) return;
-    if (!checked && !accepted && !dispatch && !running && canSend && (defer || queue)) {
-      const request = { key, selection, draft: state.draft, files: state.files };
+    if (trigger === "composer" && !running && canSend && (route === "defer" || route === "queue")) {
+      const request = { key, selection, route, draft: state.draft, files: state.files } as const;
       setChecking(request);
       const result = await history.refetch();
       if (!result.isSuccess) {
@@ -1214,26 +1185,13 @@ export function SessionChat() {
       } else setChecking(current => current !== request ? current : { ...request, ready: true });
       return;
     }
-    if (defer || confirming === "defer") {
-      if (!defer || !canSend || (accepted && confirming !== "defer")) return confirm(false);
-      if (!accepted) return confirm("defer");
+    if (defer && canSend) {
       patch({ deferred: { selection }, error: undefined });
       if (!running) void history.refetch();
-      confirm(false);
       return;
     }
-    if (liveLink) return sendLive(accepted);
-    if (!row || !view || !canSend || !consent) return;
-    if (accepted && confirming !== (queue ? "queue" : "send")) {
-      confirm(false);
-      return;
-    }
-    if (!dispatch && !accepted && (files.length || ((!state.fresh || harness) && !queue && state.consent !== consent))) {
-      setPreview(undefined);
-      confirm(queue ? "queue" : "send");
-      return;
-    }
-    confirm(false);
+    if (liveLink) return sendLive();
+    if (!row || !view?.cwd || !canSend) return;
     setPreview(undefined);
     const run = crypto.randomUUID();
     const prompt = state.draft?.trim() ?? "";
@@ -1252,7 +1210,7 @@ export function SessionChat() {
     const created = state.fresh && ["workbuddy", "claude"].includes(row.agentId) ? { ...row, sessionId: run } : undefined;
     patch({ run, started, created, awaitingSince: undefined, ...(automaticHarness && { runtimeId, modelId }),
       ...(state.fresh && { autoApprove: undefined }),
-      deferred: undefined, steps: [], submittingQueue: queue, consent: queue ? undefined : consent, outcome: undefined, draft: "", updated: Date.now(), error: undefined, attempt: undefined, progress: undefined });
+      deferred: undefined, steps: [], submittingQueue: queue, outcome: undefined, draft: "", updated: Date.now(), error: undefined, attempt: undefined, progress: undefined });
     try {
       const reply = await v2Api.chatSend({
         target: row, prompt, runId: run, fresh: !!state.fresh,
@@ -1260,7 +1218,7 @@ export function SessionChat() {
         providerId: queue ? undefined : plan?.providerId,
         afterCompletion: dispatch ? view.completedAt : undefined,
         queueConfirmed: queue,
-        attachments: files, attachmentsConfirmed: !!files.length && accepted,
+        attachments: files, attachmentsConfirmed: !!files.length,
         trustedCwd: view.cwd,
       }, events);
       if (reply.queued) {
@@ -1332,7 +1290,7 @@ export function SessionChat() {
   return <div className="rd-app sc-window" data-list={showList}
     onDragOver={e => {
       e.preventDefault();
-      if (e.dataTransfer.types.includes("Files") && !running && !confirming && !workbuddy) setDragging(true);
+      if (e.dataTransfer.types.includes("Files") && !running && !workbuddy) setDragging(true);
     }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => {
@@ -1428,61 +1386,62 @@ export function SessionChat() {
           <nav key={activeAgent}>
             {groups.map(group => {
               return <div key={group.id} data-group={group.label} className={group.path ? "sc-project" : undefined}>
-                {sectionHeader(group, group.id)}
-                {isExpanded(group.id) && [...group.children.values()].map(section => {
-                  const open = !section.path || isExpanded(section.id);
-                  return <div key={section.id} className={section.path ? "sc-project" : undefined}>
-                    {sectionHeader(section, group.id)}
-                    {open && <SessionRows rows={section.rows} active={key} key={query}>{({ s, id, signal, phase, prompt }) => {
-                      const label = t(phase === "queued" ? "chat.queued" : phase === "failed" ? "chat.errorLabel" : "widgetPhase." + phase, {defaultValue: phase});
-                      const busy = !!(prompt || threads[id]?.run || threads[id]?.deferred || threads[id]?.sending || threads[id]?.reading);
-                      const canTrace = !threads[id]?.fresh && !s.terminal && !(id === key && view?.terminal);
-                      const target = id === key ? currentTarget : sessionTarget(id, !!prompt);
-                      const title = s.title || (temporaryChat(s) ? t("chat.temporaryChat") : automaticFolder(s) ? sessionLabel(s.sessionId) : s.projectName);
-                      const menuKey = JSON.stringify([group.id, id]);
-                      const projectName = group.label === "otherSessions" && !automaticFolder(s) && groupedPaths.has(s.projectId)
-                        ? s.projectName : undefined;
-                      return <div className="sc-item" key={id} data-menu={menu === menuKey}>
-                        {batch && <input type="checkbox" aria-label={title} checked={batch.has(id)} disabled={busy || s.claudeDesktop === "missing"}
-                          onChange={() => { const next = new Set(batch); if (next.has(id)) next.delete(id); else next.add(id); setBatch(next); }}/>}
-                        <button className="sc-select" ref={id === key && group.id === activeGroup ? activeRow : undefined}
-                          aria-current={id === key} onClick={() => choose(s, group.id)}
-                          data-signal={signal} data-phase={phase}
-                          title={[title, s.projectId, s.sessionId, label].filter(Boolean).join("\n")}>
-                          <span className="sc-avatar"><Logo id={s.agentId}/>
-                            <span className="sc-light" key={phase} role="img" aria-label={label} title={label}/>
-                          </span>
-                          <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
-                          {projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
-                        </button>
-                        {!batch && s.claudeDesktop !== "missing" && <Popover.Root open={menu === menuKey} onOpenChange={open => setMenu(open ? menuKey : "")}>
-                          <Popover.Trigger asChild><button className="sc-icon sc-more" aria-label={t("chat.more")}><Ellipsis size={17}/></button></Popover.Trigger>
-                          <Popover.Portal><Popover.Content className="rd-app sc-menu" side="right" sideOffset={16} align="start" collisionPadding={10}
-                            onCloseAutoFocus={event => { if (action) event.preventDefault(); }}>
-                            <button onClick={() => updateLabels([s],{pinned:!s.pinned})}>{s.pinned ? <PinOff/> : <Pin/>}{t(s.pinned ? "chat.unpin" : "chat.pin")}</button>
-                            <button onClick={() => edit("rename",[s])}><Pencil/>{t("chat.rename")}</button>
-                            {(canTrace || target) && <>
-                              <hr/>
-                              {canTrace && <button onClick={() => {setMenu(""); setTraceOpen({ session: s });}}>
-                                <Activity/>{t("chat.trace")}</button>}
-                              {target && <button onClick={() => {setMenu(""); openTarget(target);}}>
-                                <ExternalLink/>{t("wb." + target.action)}</button>}
-                            </>}
-                            <hr/>
-                            <button onClick={() => edit("group",[s])}><FolderInput/>{t("chat.group")}<ChevronRight className="ml-auto"/></button>
-                            <button disabled={s.terminal} onClick={() => {setMenu(""); void v2Api.chatOpenFolder(s).catch(() => toast.error(t("chat.directory")));}}>
-                              <FolderOpen/>{t("chat.openFolder")}</button>
-                            <button disabled={busy} onClick={() => {setMenu("");setBatch(new Set([id]));}}><ListChecks/>{t("chat.batch")}</button>
-                            <hr/>
-                            <button disabled={busy} onClick={() => archive([s],hidden.has(id))}>{hidden.has(id) ? <ArchiveRestore/> : <Archive/>}
-                              {t(hidden.has(id) ? "chat.restore" : "chat.archive")}</button>
-                            <button disabled={busy || !!s.terminalId} className="sc-danger" onClick={() => edit("erase",[s])}><Trash2/>{t("chat.erase")}</button>
-                          </Popover.Content></Popover.Portal>
-                        </Popover.Root>}
-                      </div>;
-                    }}</SessionRows>}
+                {sectionHeader(group)}
+                {isExpanded(group.id) && <SessionRows rows={group.rows} active={key} key={query}>{({ s, id, signal, phase, prompt }) => {
+                  const label = t(phase === "queued" ? "chat.queued" : phase === "failed" ? "chat.errorLabel" : "widgetPhase." + phase, {defaultValue: phase});
+                  const busy = !!(prompt || threads[id]?.run || threads[id]?.deferred || threads[id]?.sending || threads[id]?.reading);
+                  const canTrace = !threads[id]?.fresh && !s.terminal && !(id === key && view?.terminal);
+                  const target = id === key ? currentTarget : sessionTarget(id, !!prompt);
+                  const title = s.title || (temporaryChat(s) ? t("chat.temporaryChat") : automaticFolder(s) ? sessionLabel(s.sessionId) : s.projectName);
+                  const menuKey = JSON.stringify([group.id, id]);
+                  const canOpenMenu = !batch && s.claudeDesktop !== "missing";
+                  const projectName = group.label && !automaticFolder(s) && groupedPaths.has(s.projectId)
+                    ? s.projectName : undefined;
+                  return <div className="sc-item" key={id} data-menu={menu === menuKey}
+                    onContextMenu={event => {
+                      if (!canOpenMenu) return;
+                      event.preventDefault();
+                      setMenu(menuKey);
+                    }}>
+                    {batch && <input type="checkbox" aria-label={title} checked={batch.has(id)} disabled={busy || s.claudeDesktop === "missing"}
+                      onChange={() => { const next = new Set(batch); if (next.has(id)) next.delete(id); else next.add(id); setBatch(next); }}/>}
+                    <button className="sc-select" ref={id === key && group.id === activeGroup ? activeRow : undefined}
+                      aria-current={id === key} onClick={() => choose(s, group.id)}
+                      data-signal={signal} data-phase={phase}
+                      title={[title, s.projectId, s.sessionId, label].filter(Boolean).join("\n")}>
+                      <span className="sc-avatar"><Logo id={s.agentId}/>
+                        <span className="sc-light" key={phase} role="img" aria-label={label} title={label}/>
+                      </span>
+                      <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
+                      {projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
+                    </button>
+                    {canOpenMenu && <Popover.Root open={menu === menuKey}
+                      onOpenChange={open => setMenu(current => open ? menuKey : current === menuKey ? "" : current)}>
+                      <Popover.Trigger asChild><button className="sc-icon sc-more" aria-label={t("chat.more")}><Ellipsis size={17}/></button></Popover.Trigger>
+                      <Popover.Portal><Popover.Content className="rd-app sc-menu" side="right" sideOffset={16} align="start" collisionPadding={10}
+                        onCloseAutoFocus={event => { if (action) event.preventDefault(); }}>
+                        <button onClick={() => updateLabels([s],{pinned:!s.pinned})}>{s.pinned ? <PinOff/> : <Pin/>}{t(s.pinned ? "chat.unpin" : "chat.pin")}</button>
+                        <button onClick={() => edit("rename",[s])}><Pencil/>{t("chat.rename")}</button>
+                        {(canTrace || target) && <>
+                          <hr/>
+                          {canTrace && <button onClick={() => {setMenu(""); setTraceOpen({ session: s });}}>
+                            <Activity/>{t("chat.trace")}</button>}
+                          {target && <button onClick={() => {setMenu(""); openTarget(target);}}>
+                            <ExternalLink/>{t("wb." + target.action)}</button>}
+                        </>}
+                        <hr/>
+                        <button onClick={() => edit("group",[s])}><FolderInput/>{t("chat.group")}<ChevronRight className="ml-auto"/></button>
+                        <button disabled={s.terminal} onClick={() => {setMenu(""); void v2Api.chatOpenFolder(s).catch(() => toast.error(t("chat.directory")));}}>
+                          <FolderOpen/>{t("chat.openFolder")}</button>
+                        <button disabled={busy} onClick={() => {setMenu("");setBatch(new Set([id]));}}><ListChecks/>{t("chat.batch")}</button>
+                        <hr/>
+                        <button disabled={busy} onClick={() => archive([s],hidden.has(id))}>{hidden.has(id) ? <ArchiveRestore/> : <Archive/>}
+                          {t(hidden.has(id) ? "chat.restore" : "chat.archive")}</button>
+                        <button disabled={busy || !!s.terminalId} className="sc-danger" onClick={() => edit("erase",[s])}><Trash2/>{t("chat.erase")}</button>
+                      </Popover.Content></Popover.Portal>
+                    </Popover.Root>}
                   </div>;
-                })}
+                }}</SessionRows>}
               </div>;
             })}
             {!filtered.length && <div className="rd-empty">
@@ -1504,11 +1463,10 @@ export function SessionChat() {
             </div></>}
             {row?.claudeDesktop && view && !state.fresh && <Button size="sm" variant="ghost"
               onClick={() => setTraceOpen({ session: row })}><Activity size={14}/>{t("chat.trace")}</Button>}
-            {row && view && !newProject && state.fresh && !running && <Button disabled={!!picking || state.reading || !!confirming} size="sm" variant="ghost" onClick={() => {
+            {row && view && !newProject && state.fresh && !running && <Button disabled={!!picking || state.reading} size="sm" variant="ghost" onClick={() => {
               if (temporaryChat(row)) return void pickProject(row.agentId, true);
-              patch({ fresh: false, runtimeId: undefined, modelId: undefined, created: undefined, consent: undefined,
+              patch({ fresh: false, runtimeId: undefined, modelId: undefined, created: undefined,
                 autoApprove: undefined, last: undefined, error: undefined, attempt: undefined });
-              confirm(false);
             }}>{t("chat.back")}</Button>}
             {liveLink && !view?.terminal && <Button size="sm" variant="ghost" aria-pressed={terminalShown}
               title={t("chat.liveHint")} onClick={() => patch({ terminal: !terminalShown })}>
@@ -1583,18 +1541,6 @@ export function SessionChat() {
           {row && view && <footer><div className="sc-column">
               {history.isError && <p className="sc-error">{t("chat.unavailable")}</p>}
               {terminalShown && !view.terminal && <LiveTerminal target={row} id={key} onEnded={() => void history.refetch()}/>}
-              {confirming && <div className="sc-confirm" role="group">
-                <b>{name}{model && " · " + model}{!queue && !liveLink && plan && ` · ${plan.provider} · ${picked?.code ?? plan.name}`} · {view.cwd}</b><p>{t(confirming === "defer" ? "chat.consentDefer" : confirming === "queue" ? "chat.consentQueue" : confirming === "live" ? "chat.consentLive" :
-                  harness ? "harness.consent" : row.agentId === "codex" ? "chat.consentCodex" : row.agentId === "workbuddy" ? "chat.consentWorkbuddy" : "chat.consentNative")}</p>
-                {row.claudeDesktop && !state.fresh && !liveLink && <p>{t("chat.desktopResume")}</p>}
-                {confirming !== "defer" && files.length > 0 && <p className="sc-warning">
-                  {t("chat.shareFiles")} {files.map(f => f.name).join(" · ")}
-                </p>}
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={()=>confirm(false)}>{t("chat.cancel")}</Button>
-                  <Button size="sm" disabled={!canSend} onClick={()=>void send(true)}>{t("chat.confirm")}</Button>
-                </div>
-              </div>}
               {state.deferred && <div className="sc-confirm flex items-center justify-between gap-2">
                 <span role="status">{t("chat.deferred")}</span>
                 <Button size="sm" variant="ghost" onClick={() => patch({deferred:undefined})}>{t("chat.cancel")}</Button>
@@ -1612,7 +1558,7 @@ export function SessionChat() {
                       {file.kind === "image" ? <img src={imageSrc(file)} alt=""/> : <FileText size={18}/>}
                       <span>{file.name}</span>
                     </button>
-                    <button className="sc-icon" disabled={state.reading || !!confirming}
+                    <button className="sc-icon" disabled={state.reading}
                       aria-label={t("chat.removeFile",{name:file.name})} onClick={() => {
                         if (preview === file) setPreview(undefined);
                         patch({files:files.filter(f => f !== file)});
@@ -1622,7 +1568,7 @@ export function SessionChat() {
                 {fileError && <p role="alert" className="sc-error">{t("chat."+fileError, limits)}</p>}
                 {(state.reading || dragging) && <small role="status">{t(state.reading ? "loading" : "chat.drop")}</small>}
                 <textarea ref={input} data-thread={key} value={state.draft ?? ""} maxLength={16000} rows={2}
-                  readOnly={!!checking || !!confirming || !!state.deferred}
+                  readOnly={!!checking || !!state.deferred}
                   onPaste={e => { if (e.clipboardData.files.length) {
                     e.preventDefault();
                     void attach(Array.from(e.clipboardData.files));
@@ -1630,7 +1576,7 @@ export function SessionChat() {
                   disabled={!!state.submittingQueue || !!state.sending} placeholder={t(defer ? "chat.deferPlaceholder" : workbuddy ? "chat.workbuddyPlaceholder" : liveLink ? "chat.livePlaceholder" : "chat.placeholder", {name})} aria-label={t("chat.input")}
                   onChange={e=>patch({draft:e.target.value})}
                   onKeyDown={e=>{if(!workbuddy && e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229){
-                    e.preventDefault(); if(!confirming) void send();
+                    e.preventDefault(); void send();
                   }}}/>
                 <div className="sc-toolbar">
                   {workbuddy ? <>
@@ -1643,7 +1589,7 @@ export function SessionChat() {
                   <input key={key} ref={picker} type="file" hidden multiple accept={acceptFiles}
                     onChange={e => { void attach(Array.from(e.target.files ?? [])); e.target.value = ""; }}/>
                   <button className="sc-icon sc-attach" aria-label={t("chat.attach")} title={t("chat.fileRules", limits)}
-                    disabled={!!checking || defer || !!state.deferred || state.reading || !!confirming}
+                    disabled={!!checking || defer || !!state.deferred || state.reading}
                     onClick={() => picker.current?.click()}><Paperclip size={17}/></button>
                   {(row.agentId === "codex" || row.agentId === "claude") &&
                     <Popover.Root key={"access:" + key}>
@@ -1669,31 +1615,30 @@ export function SessionChat() {
                     </Popover.Root>}
                   {checking ? <small role="status">{t("loading")}</small> :
                     state.submittingQueue ? <small role="status">{t("chat.queueSending")}</small> :
-                    queue ? <small title={t("chat.consentQueue")}>{t("chat.codexLocked")}</small> :
-                    defer ? <small title={t("chat.consentDefer")}>{t("chat.queueConfirm")}</small> :
+                    queue || defer ? null :
                     liveLink ? <small className="sc-live" title={t("chat.liveHint")}><Terminal size={12}/>{t("chat.liveHint")}</small> :
                     reason && !queue ? <small title={t("chat."+reason)}>{t("chat."+reason)}</small> :
                     row.agentId === "workbuddy" && !model && !needsModel && !errorCode &&
                       <small title={t("chat.workbuddySignIn")}>{t("chat.workbuddySignIn")}</small>}
                   {!liveLink && !queue && (harness || row.agentId === "codex" || row.agentId === "claude") && <ModelPicker key={key} workbuddy={false} harness={harness} plans={plans}
-                    runtimeId={runtimeId} modelId={modelId} disabled={!!checking || running || !!state.deferred || !!confirming || !!state.sending}
+                    runtimeId={runtimeId} modelId={modelId} disabled={!!checking || running || !!state.deferred || !!state.sending}
                     configure={() => {
                       openFromWidget({agentId:row.agentId}, "providers");
                       void v2Api.showAgentacle().catch(() => toast.error(t("wb.openFailed")));
                     }}
                     choose={(runtimeId, modelId) => {
                       if (!state.fresh) saveLabels({...labels, [row.token]: {...labels[row.token], runtimeId, modelId}});
-                      patch({runtimeId, modelId, choosing:true, consent:undefined, error:undefined});
+                      patch({runtimeId, modelId, choosing:true, error:undefined});
                     }}/>}
                   {workbuddyPlans.length > 0 && <ModelPicker key={key} workbuddy plans={workbuddyPlans}
-                    runtimeId="workbuddy" modelId={model} disabled={!!checking || running || !!state.deferred || !!confirming || !!state.sending}
-                    choose={(_, id) => patch({workbuddyModel:id ?? "", consent:undefined, error:undefined})}/>}
+                    runtimeId="workbuddy" modelId={model} disabled={!!checking || running || !!state.deferred || !!state.sending}
+                    choose={(_, id) => patch({workbuddyModel:id ?? "", error:undefined})}/>}
                   {running && !state.submittingQueue && <button className="sc-submit" aria-label={t("chat.stop")} title={t("chat.stop")}
                     onClick={()=>void v2Api.chatStop(state.run!).catch(()=>toast.error(t("chat.failed")))}><Square size={15}/></button>}
                   {!state.submittingQueue && !state.deferred &&
                     <button className="sc-submit" aria-label={t(queue || defer ? "chat.queueConfirm" : "chat.send")}
-                      title={t(defer ? "chat.consentDefer" : queue ? "chat.codexLocked" : "chat.keys")}
-                      disabled={!canSend || !!checking || !!confirming} onClick={()=>void send()}>{queue || defer ? <ListPlus size={18}/> : <ArrowUp size={18}/>}</button>}
+                      title={queue || defer ? undefined : t("chat.keys")}
+                      disabled={!canSend || !!checking} onClick={()=>void send()}>{queue || defer ? <ListPlus size={18}/> : <ArrowUp size={18}/>}</button>}
                   </>}
                 </div>
               </div>

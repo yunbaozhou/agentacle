@@ -70,7 +70,7 @@
     "queued": "已加入 Codex 队列 · 等待原会话处理",
     "queueUnavailable": "无法加入原会话队列。请检查 Codex CLI 版本或在原会话中发送。",
     "queueUnknown": "没有收到入队回执。请先在 Codex 原会话核对队列，避免重复发送。",
-    "queueChanged": "原会话已释放，请重新确认发送。",
+    "queueChanged": "原会话已释放，请重新发送。",
     "attach": "添加附件",
     "removeFile": "移除 {{name}}",
     "drop": "松开添加附件",

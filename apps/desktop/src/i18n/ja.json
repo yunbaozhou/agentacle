@@ -88,7 +88,7 @@
     "queued": "Codex に追加済み · 処理待ち",
     "queueUnavailable": "追加できません。Codex CLI のバージョンを確認するか、元のスレッドで送信してください。",
     "queueUnknown": "追加を確認できませんでした。再送前に元の Codex キューを確認してください。",
-    "queueChanged": "元のスレッドが使用可能になりました。もう一度送信を確認してください。",
+    "queueChanged": "元のスレッドが使用可能になりました。もう一度送信してください。",
     "attach": "ファイルを添付",
     "removeFile": "{{name}} を削除",
     "drop": "ドロップして添付",

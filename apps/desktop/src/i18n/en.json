@@ -70,7 +70,7 @@
     "queued": "Queued in Codex · Awaiting processing",
     "queueUnavailable": "Cannot queue this message. Check your Codex CLI version or send in the original thread.",
     "queueUnknown": "No receipt received. Check the original Codex queue before retrying to avoid duplicates.",
-    "queueChanged": "The thread is available now. Confirm sending again.",
+    "queueChanged": "The thread is available now. Please send again.",
     "attach": "Attach files",
     "removeFile": "Remove {{name}}",
     "drop": "Drop to attach",

@@ -71,8 +71,7 @@ test("projects keep sessions across dates in one list in activity order", () => 
   assert.deepEqual(groups.map(g => g.path), ["/a/app", "/b/app"]);
   assert.deepEqual(recent.rows.map(r => r.id), ["1", "2", "3", "4"]);
   assert.equal(recent.rows[0], groups[0].rows[0]);
-  assert.equal(groups[0].children.size, 1);
-  assert.deepEqual([...groups[0].children.values()][0].rows.map(r => r.id), ["1", "3", "4"]);
+  assert.deepEqual(groups[0].rows.map(r => r.id), ["1", "3", "4"]);
 });
 
 test("Recent merges ungrouped and project sessions in activity order", () => {
@@ -82,7 +81,6 @@ test("Recent merges ungrouped and project sessions in activity order", () => {
   assert.equal(groups.length, 2);
   const recent = groups.find(group => group.label === "otherSessions");
   assert.deepEqual(recent.rows.map(row => row.id), ["new", "project", "old"]);
-  assert.equal(recent.children.size, 1);
 });
 
 test("long lists expand in batches and keep a distant selection visible once", () => {
@@ -94,16 +92,18 @@ test("long lists expand in batches and keep a distant selection visible once", (
   assert.deepEqual(visibleSessions(rows, "12", 0), { visible: [...rows.slice(0, 5), rows[12]], remaining: 14 });
 });
 
-test("Recent stays above decisions, pinned sessions and custom folders", () => {
+test("Pinned is first and lists sessions from different projects directly in activity order", () => {
   const date = new Date();
   const row = { date, s: { pinned: true } };
   const groups = sessionGroups([
-    { ...row, id: "hidden" }, { ...row, id: "pin" }, { ...row, id: "ask", prompt: true },
+    { ...row, id: "hidden" }, { ...row, id: "pin-b" }, { ...row, id: "ask", prompt: true }, { ...row, id: "pin-a" },
     { id: "custom", date, s: {} }, { id: "temporary", date, s: {} },
-  ], new Set(["hidden"]), item => item.id === "temporary" ? undefined : "custom:work");
-  assert.deepEqual(groups.map(g => g.label ?? g.path), ["otherSessions", "decisions", "pinned", "custom:work", "removed"]);
-  assert.deepEqual(groups[0].rows.map(r => r.id), ["custom", "temporary"]);
-  assert.equal(groups[0].rows[0], groups[3].rows[0]);
+  ], new Set(["hidden"]), item => item.id === "temporary" ? undefined : item.id === "pin-b" ? "/b" : "custom:work");
+  assert.deepEqual(groups.map(g => g.label ?? g.path), ["pinned", "otherSessions", "decisions", "custom:work", "removed"]);
+  assert.deepEqual(groups[0], { id: "pinned", label: "pinned", path: undefined,
+    rows: [{ ...row, id: "pin-b" }, { ...row, id: "pin-a" }] });
+  assert.deepEqual(groups[1].rows.map(r => r.id), ["custom", "temporary"]);
+  assert.equal(groups[1].rows[0], groups[3].rows[0]);
 });
 
 test("Recent includes active and finished work across agents and leaves drafts accessible elsewhere", () => {
