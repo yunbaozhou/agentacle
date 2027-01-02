@@ -121,6 +121,7 @@ function Reference({ href = "", children }: { href?: string; children?: ReactNod
 export function RequestAttachments({ parts, images }: { parts: string[]; images?: (string | null)[] }) {
   const context = useContext(ReferenceTarget);
   const { t } = useTranslation();
+  const [preview, setPreview] = useState<{ src: string; name: string }>();
   let imageIndex = 0;
   return <div className="sc-request-files">
     {parts.map((name, i) => {
@@ -128,14 +129,18 @@ export function RequestAttachments({ parts, images }: { parts: string[]; images?
       const body = parts[i + 1]?.replace(/^\r?\n/, "");
       const image = !body?.trim() && /\.(png|jpe?g|webp|gif)$/i.test(name) ? images?.[imageIndex++] : null;
       const text = image || body;
-      const available = !!context && !!text?.trim();
+      const available = !!text?.trim() && (!!context || !!image);
       return <button key={i} type="button" disabled={!available} title={available ? name : t("chat.attachmentUnavailable")}
-        onClick={() => { if (context && text) context.begin()({ path: name, text, line: 0 }); }}>
+        onClick={() => {
+          if (image) setPreview({ src: image, name });
+          else if (context && text) context.begin()({ path: name, text, line: 0 });
+        }}>
         {image ? <img src={image} alt="" loading="lazy" decoding="async"/> : <FileText size={15}/>}
         <span>{name}</span>
         {!available && <small>{t("chat.attachmentUnavailable")}</small>}
       </button>;
     })}
+    {preview && <ChatImageLightbox src={preview.src} name={preview.name} close={() => setPreview(undefined)}/>}
   </div>;
 }
 
@@ -189,7 +194,7 @@ const FileReaderPanel = memo(function FileReaderPanel({path,text,line,target,clo
         {failed ? <p role="alert">{t("chat.fileFailed")}</p> :
           <img className="max-h-full max-w-full object-contain cursor-zoom-in select-none" src={text} alt={name}
             title={t("chat.enlargeImage")} role="button" tabIndex={0} aria-haspopup="dialog"
-            onDoubleClick={() => setEnlarged(true)} onError={() => setFailed(true)}
+            onClick={() => setEnlarged(true)} onError={() => setFailed(true)}
             onKeyDown={e => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();

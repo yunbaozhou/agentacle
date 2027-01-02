@@ -90,7 +90,7 @@ pub struct WorkbenchSession {
     pub terminal: Option<String>,
 }
 
-// Read only explicit title metadata. Never derive a title from chat messages.
+// Keep the shared monitor snapshot limited to explicit title metadata.
 pub(crate) fn display_title(raw: &str) -> Option<String> {
     let title = raw.trim();
     let lower = title.to_ascii_lowercase();
@@ -356,6 +356,28 @@ pub struct TraceEntry {
     completed: bool,
 }
 
+pub(crate) fn session_list_title(
+    home: Option<&std::path::Path>,
+    session: &agentacle_core::LocalSession,
+) -> Option<String> {
+    home.and_then(|home| agentacle_core::session_trace::chat_title(home, session))
+        .or_else(|| session.title.clone())
+}
+
+impl TraceEntry {
+    fn from_session(home: Option<&std::path::Path>, s: agentacle_core::LocalSession) -> Self {
+        Self {
+            title: session_list_title(home, &s),
+            agent_id: s.activity.agent_id,
+            project_id: project_key(&s.activity.project_path),
+            project_name: s.activity.project_name,
+            session_id: s.activity.session_id,
+            last_activity_at: s.activity.last_activity_at.to_rfc3339(),
+            completed: s.activity.state == agentacle_core::AgentSessionState::Completed,
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum TraceResponse {
@@ -375,17 +397,10 @@ pub async fn session_trace(
             .into_iter()
             .filter(|s| supports_local_trace(&s.activity.agent_id));
         if agent_id.is_none() && project_id.is_none() && session_id.is_none() {
+            let home = dirs::home_dir();
             return Ok(TraceResponse::Sessions(
                 sessions
-                    .map(|s| TraceEntry {
-                        agent_id: s.activity.agent_id,
-                        project_id: project_key(&s.activity.project_path),
-                        project_name: s.activity.project_name,
-                        session_id: s.activity.session_id,
-                        title: s.title,
-                        last_activity_at: s.activity.last_activity_at.to_rfc3339(),
-                        completed: s.activity.state == agentacle_core::AgentSessionState::Completed,
-                    })
+                    .map(|s| TraceEntry::from_session(home.as_deref(), s))
                     .collect(),
             ));
         }
@@ -410,6 +425,47 @@ pub async fn session_trace(
 
 fn supports_local_trace(agent: &str) -> bool {
     matches!(agent, "claude" | "codex" | "workbuddy" | "deepseek-harness")
+}
+
+#[test]
+fn recent_completions_show_first_requests_for_sessions_in_the_same_project() {
+    use serde_json::json;
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let cwd = home.join("agentacle");
+    fs::create_dir_all(&cwd).unwrap();
+    for (folder, request) in [
+        (
+            ".codex/sessions",
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"检查列表"}}),
+        ),
+        (
+            ".workbuddy/projects/p",
+            json!({"type":"message","role":"user","content":"<user_query>同步目录</user_query>"}),
+        ),
+    ] {
+        let dir = home.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        let meta = json!({"cwd":cwd,"sessionId":"one"});
+        fs::write(dir.join("one.jsonl"), format!("{meta}\n{request}\n")).unwrap();
+    }
+    let sessions = agentacle_core::discover_local_sessions(home);
+    assert_eq!(sessions.len(), 2);
+    for mut session in sessions {
+        session.activity.state = agentacle_core::AgentSessionState::Completed;
+        session.title = Some("agentacle".into());
+        let entry = TraceEntry::from_session(Some(home), session);
+        assert!(entry.completed);
+        assert_eq!(entry.project_name, "agentacle");
+        let expected = match entry.agent_id.as_str() {
+            "codex" => "检查列表",
+            "workbuddy" => "同步目录",
+            _ => unreachable!(),
+        };
+        assert_eq!(entry.title.as_deref(), Some(expected));
+    }
 }
 
 #[test]

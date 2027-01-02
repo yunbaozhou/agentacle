@@ -293,6 +293,9 @@ html:has(.sc-window),body:has(.sc-window){overflow:hidden;height:100%;overscroll
 .sc-compose:focus-within,.sc-search:focus-within{border-color:hsl(var(--primary)/.65);box-shadow:0 0 0 3px hsl(var(--primary)/.07)}
 .sc-compose textarea{display:block;width:100%;background:none;resize:none;padding:0 4px;outline:none;min-height:56px;font-size:15px;max-height:20vh;field-sizing:content}
 .sc-toolbar{gap:6px;margin-top:8px}
+.sc-toolbar[data-native-new=true]{flex-wrap:wrap}
+.sc-handoff{font-size:13px;line-height:1.6}
+.sc-handoff .sc-toolbar{justify-content:flex-end;flex-wrap:wrap}
 .sc-access{display:flex;align-items:center;gap:5px;min-width:52px;height:34px;padding:0 7px;border-radius:var(--radius);font-size:12px;color:hsl(var(--muted-foreground))}
 .sc-access svg{flex:none}
 .sc-access span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

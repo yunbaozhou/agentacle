@@ -183,28 +183,30 @@ pub(crate) fn visit_records(
     Ok(partial)
 }
 
-/// Only the chat window requests this fallback. Keep prompts out of the shared
+/// Resolve titles for chat and trace lists. Keep prompts out of the shared
 /// activity inventory, and read the beginning even when history is truncated.
 pub fn chat_title(home: &Path, session: &LocalSession) -> Option<String> {
-    let record_type = match session.activity.agent_id.as_str() {
-        "claude" => "user",
-        "deepseek-harness" => "user/message",
-        _ => return None,
-    };
     let file = crate::session_chat::checked_file(home, session).ok()?;
-    let lines = BufReader::new(file.take(4 * 1024 * 1024)).lines();
+    first_request_title(
+        file,
+        &session.activity.agent_id,
+        &session.activity.session_id,
+    )
+}
+
+fn first_request_title(reader: impl Read, agent: &str, session_id: &str) -> Option<String> {
+    let lines = BufReader::new(reader.take(4 * 1024 * 1024)).lines();
     for line in lines.take(128).map_while(Result::ok) {
         let Ok(record) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if record["type"] != record_type
-            || record["sessionId"]
-                .as_str()
-                .is_some_and(|id| id != session.activity.session_id)
+        if record["sessionId"]
+            .as_str()
+            .is_some_and(|id| id != session_id)
         {
             continue;
         }
-        if let Some(preview) = user_preview(&record, false) {
+        if let Some(preview) = user_preview(&record, agent) {
             // A masked line may have been an attachment marker.
             let title = preview.split("••••••").next()?.trim_end();
             return (!title.is_empty()).then(|| title.to_owned());
@@ -213,14 +215,14 @@ pub fn chat_title(home: &Path, session: &LocalSession) -> Option<String> {
     None
 }
 
-fn user_preview(v: &Value, codex: bool) -> Option<String> {
-    let message = crate::session_chat::message(v, codex)?;
+fn user_preview(v: &Value, agent: &str) -> Option<String> {
+    let message = crate::session_chat::message(v, agent)?;
     if message.role != crate::session_chat::Role::User {
         return None;
     }
     // Drop inline attachment bodies and Codex desktop context before clipping.
     let content = message.content.trim();
-    let content = if codex && content.starts_with("# Files mentioned by the user:") {
+    let content = if agent == "codex" && content.starts_with("# Files mentioned by the user:") {
         content.split_once("# My request:")?.1.trim()
     } else {
         content
@@ -405,7 +407,7 @@ impl Parser {
         } else if matches!(agent, "workbuddy" | "codebuddy" | "deepseek")
             && !matches!(ty, "assistant" | "user" | "system")
         {
-            self.workbuddy(at, ty, v);
+            self.workbuddy(at, ty, v, agent);
         } else {
             self.claude(at, ty, v);
         }
@@ -429,7 +431,7 @@ impl Parser {
             }
             "step/end" => self.harness_step = None,
             "user/message" => {
-                if let Some(preview) = user_preview(v, false) {
+                if let Some(preview) = user_preview(v, "deepseek-harness") {
                     self.turn(at).preview = Some(preview);
                 }
             }
@@ -486,12 +488,12 @@ impl Parser {
         }
     }
 
-    fn workbuddy(&mut self, at: i64, ty: &str, v: &Value) {
+    fn workbuddy(&mut self, at: i64, ty: &str, v: &Value, agent: &str) {
         let data = &v["providerData"];
         let summary = data["isSummary"] == true || data["isCompactInternal"] == true;
         if ty == "message" && v["role"] == "user" && !summary {
             self.begin(at);
-            self.turn(at).preview = user_preview(v, false);
+            self.turn(at).preview = user_preview(v, agent);
             return;
         }
         let assistant = ty == "message" && v["role"] == "assistant";
@@ -551,7 +553,7 @@ impl Parser {
                 if self.trace.turns.last().is_none_or(|t| !t.steps.is_empty()) {
                     self.begin(at);
                 }
-                if let Some(preview) = user_preview(v, true) {
+                if let Some(preview) = user_preview(v, "codex") {
                     self.turn(at).preview = Some(preview);
                 }
             }
@@ -563,7 +565,7 @@ impl Parser {
                     .last_mut()
                     .filter(|t| t.steps.is_empty() && t.preview.is_none())
                 {
-                    turn.preview = user_preview(v, true);
+                    turn.preview = user_preview(v, "codex");
                 }
             }
             ("turn_context", _) => self.model = safe_name(&p["model"]),
@@ -621,7 +623,7 @@ impl Parser {
                         self.mark(at, "summary", None);
                     } else {
                         self.begin(at);
-                        self.turn(at).preview = user_preview(v, false);
+                        self.turn(at).preview = user_preview(v, "claude");
                     }
                 }
             }
@@ -883,6 +885,21 @@ mod tests {
     }
 
     #[test]
+    fn new_agents_inherit_first_request_titles_without_title_registration() {
+        let records = [
+            json!({"type":"message","role":"assistant","content":"welcome"}),
+            json!({"type":"message","role":"user","isMeta":true,"content":"internal"}),
+            json!({"type":"message","role":"user","content":"首次请求\n[Attachment: file]\nprivate"}),
+            json!({"type":"message","role":"user","content":"follow-up"}),
+        ];
+        let transcript = records.map(|v| v.to_string()).join("\n");
+        assert_eq!(
+            first_request_title(transcript.as_bytes(), "future-agent", "one").as_deref(),
+            Some("首次请求")
+        );
+    }
+
+    #[test]
     fn chat_titles_use_the_first_visible_request_without_reading_attachment_bodies() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
@@ -923,6 +940,32 @@ mod tests {
             assert_eq!(chat_title(home, &s).as_deref(), Some(expected));
             assert!(chat_title(&home.join("other"), &s).is_none());
         }
+    }
+
+    #[test]
+    fn codex_chat_title_skips_workspace_context_and_stays_on_the_first_request() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join(".codex/sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let records = [
+            json!({"type":"session_meta","payload":{"id":"one","cwd":dir}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+                {"type":"input_text","text":"# AGENTS.md instructions for repo"},
+                {"type":"input_text","text":"<environment_context>internal</environment_context>"},
+                {"type":"input_text","text":"修复会话列表\n[Attachment: image.png]"}
+            ]}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"继续"}}),
+        ];
+        fs::write(
+            dir.join("one.jsonl"),
+            records.map(|v| v.to_string()).join("\n"),
+        )
+        .unwrap();
+        let sessions = crate::discover_local_sessions(temp.path());
+        assert_eq!(
+            chat_title(temp.path(), &sessions[0]).as_deref(),
+            Some("修复会话列表")
+        );
     }
 
     #[test]

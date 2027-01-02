@@ -87,13 +87,6 @@ fn prepare(target: &Target, id: &str, answers: Vec<String>) -> Result<Request> {
         .find(|s| s.file == session.file)
         .and_then(|s| s.title.clone())
         .ok_or(UNAVAILABLE)?;
-    // The Windows accessibility tree exposes the active toolbar title, not
-    // the thread UUID. Never pick between two threads with the same title.
-    if sessions.iter().any(|s| {
-        s.activity.agent_id == "codex" && s.file != session.file && s.title.as_ref() == Some(&title)
-    }) {
-        return Err(UNAVAILABLE);
-    }
     Ok(Request {
         title,
         questions,
@@ -274,4 +267,5 @@ mod tests {
             );
         }
     }
+
 }

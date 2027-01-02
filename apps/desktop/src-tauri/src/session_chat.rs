@@ -29,6 +29,7 @@ mod interactive;
 mod projects;
 pub mod references;
 pub(crate) mod route;
+pub mod workbuddy;
 pub use projects::*;
 mod live;
 pub(crate) use live::note_hook;
@@ -180,13 +181,7 @@ async fn inventory(refresh: bool) -> Result<Vec<Entry>> {
             .into_iter()
             .map(|mut s| {
                 let claude_desktop = desktop.link(&mut s);
-                let title =
-                    if s.title.is_none() || s.title.as_ref() == Some(&s.activity.project_name) {
-                        home.as_deref()
-                            .and_then(|home| agentacle_core::session_trace::chat_title(home, &s))
-                    } else {
-                        None
-                    };
+                let title = crate::workbench::session_list_title(home.as_deref(), &s);
                 let a = s.activity;
                 Entry {
                     trace_project_id: Some(crate::workbench::project_key(&a.project_path)),
@@ -195,7 +190,7 @@ async fn inventory(refresh: bool) -> Result<Vec<Entry>> {
                         project_id: a.project_path.to_string_lossy().into_owned(),
                         session_id: a.session_id,
                     },
-                    title: title.or(s.title),
+                    title,
                     claude_desktop,
                     project_name: a.project_name,
                     last_activity_at: a.last_activity_at.to_rfc3339(),

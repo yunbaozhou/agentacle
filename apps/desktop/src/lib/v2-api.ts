@@ -714,6 +714,10 @@ export const v2Api = {
     safeInvoke<string | null>("chat_reference", { target: {agentId, projectId, sessionId}, href, external }),
   chatPickProject: (agentId: string, source?: ChatTarget, temporary = false) =>
     safeInvoke<ChatSession | null>("chat_pick_project", {agentId, source, temporary}),
+  chatWorkbuddyNew: ({agentId, projectId, sessionId}: ChatTarget) =>
+    safeInvoke<number>("chat_workbuddy_new", { target: {agentId, projectId, sessionId} }),
+  chatWorkbuddyMatch: ({agentId, projectId, sessionId}: ChatTarget, since: number, prompt: string) =>
+    safeInvoke<ChatTarget | null>("chat_workbuddy_match", { target: {agentId, projectId, sessionId}, since, prompt }),
   chatSessions: (refresh = false) =>
     safeInvoke<ChatSession[]>("chat_sessions", { refresh }),
   chatHistory: (target: ChatTarget) =>

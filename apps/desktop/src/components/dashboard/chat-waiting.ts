@@ -15,6 +15,25 @@ export function followUpRoute(
   return "send";
 }
 
+// Keep clipboard access in the click handler and never pass the text to the launcher.
+export async function startWorkbuddyTask(
+  draft: string,
+  copy: (text: string) => Promise<void>,
+  open: () => Promise<number>,
+) {
+  if (!draft.trim()) return "copyFailed";
+  try {
+    await copy(draft);
+  } catch {
+    return "copyFailed";
+  }
+  try {
+    return await open();
+  } catch {
+    return "workbuddyNewFailed";
+  }
+}
+
 interface ApprovalThread {
   run?: string;
   autoApprove?: boolean;

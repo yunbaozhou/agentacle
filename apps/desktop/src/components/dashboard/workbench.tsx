@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { activityDay, agentNames, recentCompletions, targetKey, taskPriority } from "./work-activity";
-import { readKeys, removedKey, traceLabelsKey } from "./session-inventory";
+import { activityDay, agentNames, currentTaskTitles, recentCompletions, targetKey, taskPriority } from "./work-activity";
+import { loadSessions, readKeys, removedKey, traceLabelsKey } from "./session-inventory";
 import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, ArrowUpRight, Cable, CircleCheck, Inbox } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, Cable, CircleCheck, Folder, Inbox } from "lucide-react";
 import { toast } from "sonner";
 import { useAllProviderInstancesQuery, useMonitorSnapshotQuery } from "@/lib/query/v2-hooks";
 import { v2Api, type ChatTarget, type RequestScope } from "@/lib/v2-api";
-import { navigate, sessionRows } from "@/lib/workbench";
+import { navigate, sessionLabel, sessionRows } from "@/lib/workbench";
 import { fingerprint, labelsKey, useSessionAliases } from "@/lib/session-labels";
 import { getAgentLogo } from "@/lib/agent-logos";
 import { PageHeader } from "../layout/page-header";
@@ -73,6 +73,17 @@ function ActivityPanel({scope,onChat,activity,health,openActivity}:{scope?:Reque
   const current = [...attention, ...running].sort((a,b) =>
     taskPriority(a.status)-taskPriority(b.status) || a.status.activityAgeSeconds-b.status.activityAgeSeconds);
   const activeTargets = current.flatMap(row => row.session ? [{...row.session,projectId:row.session.traceProjectId??row.session.projectId}] : []);
+  const traceTitles = currentTaskTitles(activity ? snapshot?.sessions ?? [] : [], history.data ?? []);
+  // A new conversation may appear in the monitor before the next trace refresh.
+  const missingTitles = current.filter(({session, key}) =>
+    activity && session && !session.sessionId.startsWith("cli-session-") && !aliases.has(key) && !traceTitles.get(key));
+  const chat = useQuery({
+    queryKey: ["chat-sessions"], queryFn: () => loadSessions(),
+    enabled: !history.isPending && missingTitles.length > 0, retry: false,
+    refetchInterval: query => !query.state.error && missingTitles.some(({key, project, status}) =>
+      status.activityAgeSeconds < 60 && !query.state.data?.some(s => targetKey(s) === key && s.title && s.title !== project.name)
+    ) ? 10000 : false,
+  });
   const completed = recentCompletions((history.data ?? []).filter(s => labels.get(targetKey(s))!==null), activeTargets);
   const projects = new Map(current.filter(x=>x.project.name!=="__unattributed__")
     .map(x=>[x.session?.traceProjectId||x.project.path||x.project.projectId,x.project.name]));
@@ -134,8 +145,11 @@ function ActivityPanel({scope,onChat,activity,health,openActivity}:{scope?:Reque
             const canChat = session && !session.sessionId.startsWith("cli-session-");
             const canOpen = session && (session.action === "openThread" || session.action === "terminal");
             const target = { agentId: agent.agentId, projectId: project.projectId, sessionId: session?.sessionId };
-            const title = aliases.get(key) || session?.title || projectName;
-            const description = [agent.name, title!==projectName ? projectName : undefined, !activity && session?.lastActivityAt ? new Date(session.lastActivityAt).toLocaleString() : undefined].filter(Boolean).join(" · ");
+            const chatTitle = activity && !traceTitles.get(key) && chat.data?.find(s => targetKey(s) === key)?.title;
+            const title = aliases.get(key) || traceTitles.get(key) ||
+              [chatTitle, session?.title].find(name => name && name !== projectName) ||
+              (activity ? sessionLabel(session?.sessionId) || t("analysis.session") : projectName);
+            const description = [agent.name, title!==projectName ? projectName : undefined, session?.lastActivityAt ? new Date(session.lastActivityAt).toLocaleString() : undefined].filter(Boolean).join(" · ");
             const primary = scope?.agentId === target.agentId && scope.projectId === target.projectId &&
               (!scope.sessionId || scope.sessionId === target.sessionId);
             async function open() {
@@ -153,7 +167,13 @@ function ActivityPanel({scope,onChat,activity,health,openActivity}:{scope?:Reque
                 title={[title, project.path || projectName, new Date(status.lastActivityAt).toLocaleString()].join("\n")} onClick={() => void open()}>
                 <span className="rd-inbox-agent">{logo ? <img src={logo} className="rd-project-logo" alt="" /> :
                   <Activity size={16} aria-hidden />}</span>
-                <span className="rd-inbox-name"><strong>{title}</strong><small>{description}</small></span>
+                <span className="rd-inbox-name"><strong>{title}</strong>
+                  {activity ? <small>
+                    <Folder size={13} aria-hidden />
+                    <span className="truncate" title={project.path || projectName}>{projectName}</span>
+                    <span className="truncate">{agent.name}</span>
+                  </small> : <small>{description}</small>}
+                </span>
                 <span className={"rd-badge rd-" + status.health}>{t("widgetPhase." + status.phase, { defaultValue: status.phase })}</span>
                 {activity&&<time dateTime={status.lastActivityAt} title={new Date(status.lastActivityAt).toLocaleString()}>{age(status.activityAgeSeconds)}</time>}
                 <ArrowUpRight size={15} aria-hidden />

@@ -2,7 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import postcss from "postcss";
-import { taskPriority, recentCompletions, activityDay } from "../src/components/dashboard/work-activity.ts";
+import { taskPriority, recentCompletions, activityDay, currentTaskTitles, targetKey } from "../src/components/dashboard/work-activity.ts";
+
+test("current tasks match titles by agent, trace project and session, keeping project names separate", () => {
+  const task = {agentId:"codex",projectId:"repo",traceProjectId:"hash",sessionId:"one"};
+  const other = {...task,sessionId:"two"};
+  const trace = {...task,projectId:"hash",projectName:"repo",title:"修复会话列表"};
+  const titles = currentTaskTitles([task,other], [
+    trace, {...trace,agentId:"workbuddy",title:"another agent"},
+    {...trace,projectId:"other",title:"another project"}, {...trace,sessionId:"two",title:"repo"},
+  ]);
+  assert.equal(titles.get(targetKey(task)), "修复会话列表");
+  assert.equal(titles.get(targetKey(other)), null);
+});
 
 test("approvals and input come before errors and active sessions", () => {
   const statuses = [

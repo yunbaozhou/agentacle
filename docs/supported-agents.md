@@ -62,6 +62,10 @@ The adapter updates `profiles/web/cordis.patch.yml` and stores the key in plaint
 
 ### WorkBuddy
 
+In the session center, direct send uses the CLI and may not appear in WorkBuddy’s task list. For a new conversation on Windows, enter a text draft and choose **New in WorkBuddy** to copy it to the system clipboard and open a new task. Verify the folder and model in WorkBuddy, paste the unchanged draft and send it there. Return to the draft in Agentacle within ten minutes. It switches to the new session only if the local client index and transcript identify a unique new task with the same directory and first message. Wait for WorkBuddy to finish before continuing. Canceling the wait preserves the draft and never sends it.
+
+This uses the WorkBuddy 5.13.2 task link. The link includes the project directory and no message text. Agentacle only reads the native index. If the client changes the text, the history is masked or incomplete, or multiple tasks match, select the task from the conversation list. Existing CLI-only records are not imported.
+
 For [WorkBuddy custom models](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model), save an OpenAI Chat Completions provider with its base URL, API key and model IDs. Select **Apply to WorkBuddy** on the provider card, then select a model in WorkBuddy. Applying updates matching Custom IDs and adds new ones. Removing a provider or model in Agentacle leaves the WorkBuddy copy in place.
 
 Use **Fetch models** to merge models returned by the provider with the draft. The eye button temporarily reveals a saved key for up to 30 seconds.

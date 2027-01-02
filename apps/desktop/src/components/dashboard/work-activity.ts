@@ -9,6 +9,16 @@ export function targetKey(s: ChatTarget) {
   return JSON.stringify([s.agentId, s.projectId, s.sessionId]);
 }
 
+export function currentTaskTitles(
+  sessions: (ChatTarget & {traceProjectId?: string})[],
+  history: (ChatTarget & {title?: string | null; projectName?: string})[],
+) {
+  const titles = new Map(history.map(s => [targetKey(s), s.title !== s.projectName ? s.title : null]));
+  return new Map(sessions.map(s => [
+    targetKey(s), titles.get(targetKey({...s, projectId: s.traceProjectId ?? s.projectId})),
+  ]));
+}
+
 export function taskPriority(status: { health: string; phase: string }) {
   if (status.health === "amber") return status.phase === "waiting_for_permission" ? 0 : 1;
   return status.health === "red" ? 2 : 3;

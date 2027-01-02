@@ -300,11 +300,12 @@ fn internal(v: &Value) -> bool {
         || v["providerData"]["isCompactInternal"] == true
 }
 
-pub(crate) fn message(v: &Value, codex: bool) -> Option<Message> {
+/// Normalize transcript records here so history and first-message titles agree.
+pub(crate) fn message(v: &Value, agent: &str) -> Option<Message> {
     if internal(v) {
         return None;
     }
-    let (role, content) = if codex {
+    let (role, content) = if agent == "codex" {
         let p = &v["payload"];
         match (v["type"].as_str()?, p["type"].as_str()?) {
             ("event_msg", "user_message") => (Role::User, text(&p["message"])),
@@ -494,7 +495,7 @@ pub fn history(home: &Path, session: &LocalSession) -> io::Result<History> {
                 result.client_model = Some(model.to_owned());
             }
         }
-        let visible = message(v, agent == "codex").or_else(|| match agent {
+        let visible = message(v, agent).or_else(|| match agent {
             "workbuddy" if v["type"] == "reasoning" => workbuddy_thinking(v),
             "workbuddy" | "codebuddy" | "deepseek" => widget::result(v),
             _ => None,
@@ -822,6 +823,12 @@ mod tests {
         let sessions = crate::discover_local_sessions(dir.path());
         assert_eq!(sessions.len(), 5);
         for mut s in sessions {
+            assert_eq!(
+                crate::session_trace::chat_title(dir.path(), &s).as_deref(),
+                Some("question"),
+                "{}",
+                s.activity.agent_id
+            );
             let h = history(dir.path(), &s).unwrap();
             assert_eq!(
                 h.messages
@@ -1147,7 +1154,7 @@ mod tests {
         let user = |content: Value| {
             message(
                 &json!({"type":"message","role":"user","content":content}),
-                false,
+                "workbuddy",
             )
         };
         let query = "<user_query>再扫描一次\npassword=dummy\n\n第二段</user_query>";
@@ -1177,7 +1184,7 @@ mod tests {
             {"type":"text","text":"第二行"}
         ]}});
         assert_eq!(
-            message(&claude, false).unwrap().content,
+            message(&claude, "claude").unwrap().content,
             "<div>你好</div>\n第二行"
         );
     }

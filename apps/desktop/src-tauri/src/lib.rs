@@ -465,6 +465,8 @@ pub fn run() {
             session_chat::open_chat,
             session_chat::chat_target,
             session_chat::chat_pick_project,
+            session_chat::workbuddy::chat_workbuddy_new,
+            session_chat::workbuddy::chat_workbuddy_match,
             session_chat::chat_sessions,
             session_chat::chat_delete,
             session_chat::chat_open_folder,

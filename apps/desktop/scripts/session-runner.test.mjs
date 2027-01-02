@@ -4,7 +4,7 @@ import test from "node:test";
 import postcss from "postcss";
 import { sessionGroups, visibleSessions } from "../src/components/dashboard/chat-groups.ts";
 import { localReference } from "../src/components/dashboard/chat-reference.ts";
-import { followUpRoute, manualCards, syncApprovals, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
+import { followUpRoute, manualCards, startWorkbuddyTask, syncApprovals, waitingForReply } from "../src/components/dashboard/chat-waiting.ts";
 
 const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -146,6 +146,19 @@ test("unsent, interrupted and finished turns do not keep optimistic thinking", (
   assert.equal(waitingForReply(sent, { messages: [], failure: "failed" }, undefined, false), false);
   assert.equal(waitingForReply(sent, undefined, undefined, true), false);
   assert.equal(waitingForReply(sent, undefined, { health: "gray", lastActivityAt: completedAt }, false), false);
+});
+
+test("WorkBuddy opens only after copying the exact draft and receives no message arguments", async () => {
+  const calls = [];
+  const copy = async text => { await Promise.resolve(); calls.push(text); };
+  const open = async (...args) => { calls.push(args); return 123; };
+  const fail = async () => { throw new Error("unavailable"); };
+  assert.equal(await startWorkbuddyTask("  ", copy, open), "copyFailed");
+  assert.equal(await startWorkbuddyTask("first", fail, open), "copyFailed");
+  assert.deepEqual(calls, []);
+  assert.equal(await startWorkbuddyTask("first", copy, fail), "workbuddyNewFailed");
+  assert.equal(await startWorkbuddyTask("  task\n内容 ", copy, open), 123);
+  assert.deepEqual(calls, ["first", "  task\n内容 ", []]);
 });
 
 test("busy status is refreshed before routing and idle sessions send directly", () => {

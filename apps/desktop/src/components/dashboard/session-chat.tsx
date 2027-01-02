@@ -7,6 +7,7 @@ import { Activity, Ellipsis, FolderOpen, FolderInput, ListChecks, ListPlus, Penc
 import * as Popover from "@radix-ui/react-popover";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getAgentLogo } from "@/lib/agent-logos";
 import appIcon from "@/assets/agentacle-logos/octopus-v6-coral.svg";
 import runningIcon from "@/assets/agentacle-logos/octopus-v6-running.svg";
@@ -14,7 +15,7 @@ import { ComposerPet } from "../composer-pet";
 import { ChatText, ChatWorkspace, CopyText, RequestAttachments } from "./chat-text";
 import { ChatImageLightbox } from "./chat-image-lightbox";
 import { sessionGroups, visibleSessions } from "./chat-groups";
-import { canAutoApprove, followUpRoute, manualCards, syncApprovals, waitingForReply } from "./chat-waiting";
+import { canAutoApprove, followUpRoute, manualCards, startWorkbuddyTask, syncApprovals, waitingForReply } from "./chat-waiting";
 import { ActivitySummary, FileChange } from "./chat-activity";
 import type { ChatActivity, ChatPlan } from "@/lib/v2-api";
 import { LiveTerminal } from "./live-terminal";
@@ -36,6 +37,7 @@ import { agentNames as names, targetKey as keyOf } from "./work-activity";
 // WorkBuddy may normalize the selected path when indexing a new session.
 const creationKey = (s: ChatTarget) => s.agentId === "workbuddy" ? "workbuddy:" + s.sessionId : keyOf(s);
 const historyKey = (key: string) => ["chat-history", key];
+const stopMatching = (error: string | null) => error === "workbuddyManual" || error === "workbuddyExpired";
 
 
 const projectsKey = "agentacle-chat-projects";
@@ -170,6 +172,7 @@ interface Thread {
   modelId?: string;
   created?: ChatTarget;
   workbuddyModel?: string;
+  workbuddyStart?: "opening" | number;
   files?: ChatAttachment[];
   reading?: boolean;
   draft?: string;
@@ -196,8 +199,8 @@ interface Thread {
 
 const users = (messages: ChatMessage[]) => messages.filter(m => m.role === "user");
 
-function draftTitle(session: ChatSession, thread?: Thread) {
-  if (!thread?.fresh || !["claude", "deepseek-harness"].includes(session.agentId)) return;
+function draftTitle(thread?: Thread) {
+  if (!thread?.fresh) return;
   // Only use the desktop's masked echo, never unsent input or attachment bodies.
   const echo = thread.progress?.prompt ?? thread.last?.[0]?.content;
   const text = echo?.split(/••••••|(?:^|\n)\s*\[Attachment:/, 1)[0].trim().replace(/\s+/g, " ");
@@ -544,7 +547,7 @@ export function SessionChat() {
     const token = "fingerprint" in s ? String(s.fingerprint) : s.sessionId;
     // Keep bookmark fingerprints out of session targets sent to the desktop bridge.
     const { bookmarks: _bookmarks, ...label } = labels[token] ?? {};
-    return { ...s, ...label, token, title: label.alias || s.title || draftTitle(s, threads[keyOf(s)]) };
+    return { ...s, ...label, token, title: label.alias || draftTitle(threads[keyOf(s)]) || s.title };
   });
   const groupedPaths = new Set(drafts.map(s => s.projectId));
   useEffect(() => {
@@ -553,13 +556,15 @@ export function SessionChat() {
       const target = thread.created;
       if (thread.run || !target) continue;
       const created = sessions.data.find(s => creationKey(s) === creationKey(target));
-      if (!created) continue;
+      if (!created || (thread.workbuddyStart && keyOf(created) !== keyOf(target))) continue;
       const destination = keyOf(created);
       const draft = drafts.find(d => keyOf(d) === source);
       if (draft) setDrafts(prev => prev.filter(d => keyOf(d) !== source));
       const label = draft && labels[draft.sessionId];
       if (label || thread.runtimeId) {
-        const next = { ...labels, [created.fingerprint]: { ...label, runtimeId: thread.runtimeId, modelId: thread.modelId } };
+        const next = { ...labels, [created.fingerprint]: thread.workbuddyStart
+          ? { ...label, ...labels[created.fingerprint] }
+          : { ...label, runtimeId: thread.runtimeId, modelId: thread.modelId } };
         if (draft) delete next[draft.sessionId];
         saveLabels(next);
       }
@@ -569,6 +574,8 @@ export function SessionChat() {
         const next = { ...prev };
         if (draft) delete next[source];
         else next[source] = { workbuddyModel: current.workbuddyModel, queued: current.queued, sent: current.sent };
+        // A native task may already have a draft or run in the destination tab.
+        if (current.workbuddyStart) return next;
         next[destination] = {
           workbuddyModel: current.workbuddyModel, draft: current.draft, files: current.files,
           deferred: current.deferred, autoApprove: current.autoApprove,
@@ -670,6 +677,24 @@ export function SessionChat() {
   const newProject = drafts.some(s => keyOf(s) === key);
   useEffect(() => { if (key && !selected) select(key); }, [key, selected]);
   const state: Thread = threads[key] ?? {};
+  const handoff = state.workbuddyStart;
+  const matching = typeof handoff === "number";
+  const match = useQuery<ChatTarget | null, string>({
+    queryKey: ["workbuddy-match", key, handoff],
+    queryFn: () => matching && row && state.draft
+      ? v2Api.chatWorkbuddyMatch(row, handoff, state.draft) : null,
+    enabled: query => matching && !state.created && !stopMatching(query.state.error),
+    retry: false, gcTime: 0,
+    refetchInterval: query => query.state.status === "error" ? false : 5000,
+    refetchOnWindowFocus: true,
+  });
+  useEffect(() => {
+    const target = match.data;
+    // Wait until the normal inventory can display the task before consuming the draft.
+    if (!matching || !target || match.isError || !sessions.data?.some(s => keyOf(s) === keyOf(target))) return;
+    setThreads(prev => prev[key]?.workbuddyStart === handoff && !prev[key].created
+      ? { ...prev, [key]: { ...prev[key], created: target } } : prev);
+  }, [key, handoff, matching, match.data, match.isError, sessions.data]);
   const external = live.get(key);
   const cards = manualCards(state);
   const canEnableAutoApproval = row?.agentId === "codex" && !!cards?.some(canAutoApprove);
@@ -863,6 +888,9 @@ export function SessionChat() {
     models: modelOptions.map(id => ({ id, name: id, code: id })),
   }] : [];
   const files = state.files ?? [];
+  const nativeNew = row?.agentId === "workbuddy" && newProject && state.fresh && !running && !state.created && !state.deferred;
+  const canOpenNative = nativeNew && !handoff && !!state.draft?.trim() && !files.length &&
+    !state.reading && !state.sending && !checking && !history.isError;
   const hasImage = files.some(f => f.kind === "image");
   const vision = row?.agentId === "codex" || row?.agentId === "claude";
   const limits = { max: maxFiles, image: imageLimit(row?.agentId) };
@@ -870,7 +898,7 @@ export function SessionChat() {
   const deliveryPlan = runtimeId ? plan : plans.find(p => p.automatic);
   const selection = JSON.stringify([view?.cwd, row?.agentId, deliveryPlan?.id, deliveryPlan?.providerId,
     modelId, picked?.code ?? deliveryPlan?.primaryModel, model]);
-  const canSend = !!view && (!harness || !!picked) && !needsModel && !history.isError && !state.submittingQueue && !state.sending && !state.reading && !fileError &&
+  const canSend = !handoff && !!view && (!harness || !!picked) && !needsModel && !history.isError && !state.submittingQueue && !state.sending && !state.reading && !fileError &&
     (!!state.draft?.trim() || (!defer && !!files.length)) && (!defer || running || !files.length) &&
     (liveLink || queue || ((!runtimeId || !!plan) && (!modelId || !!picked))) &&
     (liveLink || defer || (state.fresh ? view.fresh : !view.reason || queue));
@@ -900,7 +928,7 @@ export function SessionChat() {
     setThreads(prev => ({ ...prev, [key]: { ...prev[key], ...value } }));
   }
   async function attach(selectedFiles: File[]) {
-    if (!selectedFiles.length || !key || state.reading || running || state.deferred) return;
+    if (handoff || !selectedFiles.length || !key || state.reading || running || state.deferred) return;
     if (workbuddy) return toast.info(t("chat.workbuddyFiles"));
     patch({ reading: true });
     try {
@@ -1059,6 +1087,10 @@ export function SessionChat() {
     setRefreshing(true);
     try {
       client.setQueryData(["chat-sessions"], await loadSessions(true));
+      if (matching && !stopMatching(match.error)) {
+        await match.refetch();
+        return;
+      }
       if (row && !missingDesktop && !running) {
         const result = await history.refetch();
         if (result.data && !result.error && !state.fresh && withPending(result.data.messages, state.last) === result.data.messages) {
@@ -1067,6 +1099,22 @@ export function SessionChat() {
       }
     } catch { toast.error(t("chat.unavailable")); }
     finally { setRefreshing(false); }
+  }
+
+  async function newWorkbuddy() {
+    if (!row || !canOpenNative || !state.draft) return;
+    patch({ workbuddyStart: "opening", error: undefined, attempt: undefined });
+    const result = await startWorkbuddyTask(state.draft,
+      text => navigator.clipboard.writeText(text), () => v2Api.chatWorkbuddyNew(row));
+    const since = typeof result === "number" ? result : undefined;
+    setThreads(prev => prev[key]?.workbuddyStart === "opening"
+      ? { ...prev, [key]: { ...prev[key], workbuddyStart: since } } : prev);
+    if (typeof result === "number") {
+      toast.success(t("chat.workbuddyNewCopied"), { position: "top-center" });
+    } else {
+      toast.error(t("chat." + result));
+      if (result === "copyFailed" && input.current?.dataset.thread === key) input.current.select();
+    }
   }
 
   async function openWorkbuddy() {
@@ -1270,7 +1318,7 @@ export function SessionChat() {
   return <div className="rd-app sc-window" data-list={showList}
     onDragOver={e => {
       e.preventDefault();
-      if (e.dataTransfer.types.includes("Files") && !running && !workbuddy) setDragging(true);
+      if (e.dataTransfer.types.includes("Files") && !running && !workbuddy && !handoff) setDragging(true);
     }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
     onDrop={e => {
@@ -1390,17 +1438,25 @@ export function SessionChat() {
                     }}>
                     {batch && <input type="checkbox" aria-label={title} checked={batch.has(id)} disabled={busy || s.claudeDesktop === "missing"}
                       onChange={() => { const next = new Set(batch); if (next.has(id)) next.delete(id); else next.add(id); setBatch(next); }}/>}
-                    <button className="sc-select" ref={id === key && group.id === activeGroup ? activeRow : undefined}
-                      aria-current={id === key} onClick={() => choose(s, group.id)}
-                      data-signal={signal} data-phase={phase}
-                      title={[title, s.projectId, s.sessionId, label].filter(Boolean).join("\n")}>
-                      <span className="sc-avatar"><Logo id={s.agentId}/>
-                        <span className="sc-light" key={phase} role="img" aria-label={label} title={label}/>
-                      </span>
-                      <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
-                      {badge ? <span className="sc-status-badge">{badge}</span> :
-                        projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
-                    </button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button className="sc-select" ref={id === key && group.id === activeGroup ? activeRow : undefined}
+                          aria-current={id === key} onClick={() => choose(s, group.id)}
+                          data-signal={signal} data-phase={phase}>
+                          <span className="sc-avatar"><Logo id={s.agentId}/>
+                            <span className="sc-light" key={phase} role="img" aria-label={label}/>
+                          </span>
+                          <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
+                          {badge ? <span className="sc-status-badge">{badge}</span> :
+                            projectName && projectName !== title && <span className="sc-recent-project">{projectName}</span>}
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" sideOffset={8} collisionPadding={10}
+                        className="max-w-[min(32rem,var(--radix-tooltip-content-available-width))] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        <div className="line-clamp-[10] font-medium">{title}</div>
+                        <div className="mt-1 text-xs text-muted-foreground">{[s.projectId, s.sessionId, label].filter(Boolean).join("\n")}</div>
+                      </TooltipContent>
+                    </Tooltip>
                     {canOpenMenu && <Popover.Root open={menu === menuKey}
                       onOpenChange={open => setMenu(current => open ? menuKey : current === menuKey ? "" : current)}>
                       <Popover.Trigger asChild><button className="sc-icon sc-more" aria-label={t("chat.more")}><Ellipsis size={17}/></button></Popover.Trigger>
@@ -1475,7 +1531,11 @@ export function SessionChat() {
             }}>
               <div className="sc-column">
                 {view.partial && !state.fresh && <p className="sc-note">{t("chat.partial")}</p>}
-                {!display.length && <div className="rd-empty"><MessagesSquare size={26}/>{t(state.fresh ? temporaryChat(row) ? "chat.temporaryHint" : "chat.newHint" : "chat.noText")}</div>}
+                {matching && state.draft ? <div className="sc-confirm">
+                  <div className="flex items-center justify-between"><b>{t("chat.workbuddyNew")}</b>
+                    <CopyText text={state.draft}/></div>
+                  {state.draft}
+                </div> : !display.length && <div className="rd-empty"><MessagesSquare size={26}/>{t(state.fresh ? temporaryChat(row) ? "chat.temporaryHint" : "chat.newHint" : "chat.noText")}</div>}
                 {display.map((m,i) => <div key={key + ":" + m.index} data-turn={m.role === "user" ? m.index : undefined}>
                   <Message message={m} name={m.author ?? name} agent={m.author ? undefined : row.agentId}
                     original={original}
@@ -1534,6 +1594,22 @@ export function SessionChat() {
               </div>}
               <ComposerPet running={!!status} />
               <div className="sc-compose" data-drag={dragging}>
+              {matching ? <div className="sc-handoff">
+                <div role="status">
+                  <p>{t(stopMatching(match.error) ? "chat." + match.error :
+                    match.isError ? "chat.workbuddyCheckFailed" : "chat.workbuddyWaiting")}</p>
+                  <small title={view.cwd}>{view.cwd}</small>
+                </div>
+                <div className="sc-toolbar">
+                  <Button variant="ghost" size="sm" onClick={() => patch({ workbuddyStart: undefined })}>
+                    {t("chat.workbuddyCancel")}
+                  </Button>
+                  {!stopMatching(match.error) &&
+                    <Button size="sm" variant="outline" disabled={refreshing || match.isFetching} onClick={refresh}>
+                      <RefreshCw size={14} className={refreshing ? "animate-spin" : ""}/>{t("chat.workbuddyCheck")}
+                    </Button>}
+                </div>
+              </div> : <>
                 {preview?.kind === "text" && files.includes(preview) && <div className="sc-preview">
                   <button className="sc-icon" aria-label={t("chat.close")} onClick={() => setPreview(undefined)}><X size={15}/></button>
                   <pre>{preview.data}</pre>
@@ -1555,7 +1631,7 @@ export function SessionChat() {
                 {fileError && <p role="alert" className="sc-error">{t("chat."+fileError, limits)}</p>}
                 {(state.reading || dragging) && <small role="status">{t(state.reading ? "loading" : "chat.drop")}</small>}
                 <textarea ref={input} data-thread={key} value={state.draft ?? ""} maxLength={16000} rows={2}
-                  readOnly={!!checking || !!state.deferred}
+                  readOnly={!!handoff || !!checking || !!state.deferred}
                   onPaste={e => { if (e.clipboardData.files.length) {
                     e.preventDefault();
                     void attach(Array.from(e.clipboardData.files));
@@ -1565,7 +1641,7 @@ export function SessionChat() {
                   onKeyDown={e=>{if(!workbuddy && e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229){
                     e.preventDefault(); void send();
                   }}}/>
-                <div className="sc-toolbar">
+                <div className="sc-toolbar" data-native-new={!!nativeNew}>
                   {workbuddy ? <>
                     <small title={t("chat.workbuddyFiles")}>{t("chat.workbuddyFiles")}</small>
                     <Button className="ml-auto shrink-0" size="sm" disabled={opening || history.isError}
@@ -1576,8 +1652,13 @@ export function SessionChat() {
                   <input key={key} ref={picker} type="file" hidden multiple accept={acceptFiles}
                     onChange={e => { void attach(Array.from(e.target.files ?? [])); e.target.value = ""; }}/>
                   <button className="sc-icon sc-attach" aria-label={t("chat.attach")} title={t("chat.fileRules", limits)}
-                    disabled={!!checking || defer || !!state.deferred || state.reading}
+                    disabled={!!handoff || !!checking || defer || !!state.deferred || state.reading}
                     onClick={() => picker.current?.click()}><Paperclip size={17}/></button>
+                  {nativeNew && <span title={t(files.length ? "chat.workbuddyNewFiles" : "chat.workbuddyNewHint")}>
+                    <Button size="sm" variant="ghost" disabled={!canOpenNative} onClick={() => void newWorkbuddy()}>
+                      <ExternalLink size={14}/>{t(handoff ? "loading" : "chat.workbuddyNew")}
+                    </Button>
+                  </span>}
                   {(row.agentId === "codex" || row.agentId === "claude") &&
                     <Popover.Root key={"access:" + key}>
                       <Popover.Trigger className="sc-access" data-auto={!!state.autoApprove}
@@ -1618,7 +1699,7 @@ export function SessionChat() {
                       patch({runtimeId, modelId, choosing:true, error:undefined});
                     }}/>}
                   {workbuddyPlans.length > 0 && <ModelPicker key={key} workbuddy plans={workbuddyPlans}
-                    runtimeId="workbuddy" modelId={model} disabled={!!checking || running || !!state.deferred || !!state.sending}
+                    runtimeId="workbuddy" modelId={model} disabled={!!handoff || !!checking || running || !!state.deferred || !!state.sending}
                     choose={(_, id) => patch({workbuddyModel:id ?? "", error:undefined})}/>}
                   {running && !state.submittingQueue && <button className="sc-submit" aria-label={t("chat.stop")} title={t("chat.stop")}
                     onClick={()=>void v2Api.chatStop(state.run!).catch(()=>toast.error(t("chat.failed")))}><Square size={15}/></button>}
@@ -1628,6 +1709,7 @@ export function SessionChat() {
                       disabled={!canSend || !!checking} onClick={()=>void send()}>{queue || defer ? <ListPlus size={18}/> : <ArrowUp size={18}/>}</button>}
                   </>}
                 </div>
+              </>}
               </div>
             </div></footer>}
         </ChatWorkspace>

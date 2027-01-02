@@ -74,11 +74,13 @@
 .rd-work-head button{color:hsl(var(--primary));font-size:12px;padding:5px}
 .rd-work-head select{height:32px;font-size:12px;max-width:24%;text-overflow:ellipsis}
 .rd-tasks .rd-inbox-list{padding:0 8px}
-.rd-tasks .rd-inbox-row{grid-template-columns:32px minmax(0,1fr) minmax(100px,14%) minmax(86px,10%) 16px;gap:16px;padding:17px 14px}
+.rd-tasks .rd-inbox-row{grid-template-columns:32px minmax(0,1fr) minmax(100px,12%) 86px 16px;gap:16px;padding:15px 14px}
 .rd-tasks .rd-inbox-agent{background:none;width:32px}
 .rd-tasks .rd-project-logo{width:28px;height:28px}
 .rd-tasks .rd-inbox-name strong{font-size:14px;font-weight:560}
-.rd-tasks .rd-inbox-name small{font-size:12px;margin-top:4px}
+.rd-tasks .rd-inbox-name small{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:5px}
+.rd-tasks .rd-inbox-name small svg{flex:none}
+.rd-tasks .rd-inbox-name small span:last-child{flex:none;max-width:48%;margin-left:4px;padding-left:10px;border-left:1px solid hsl(var(--border));line-height:1.1}
 .rd-tasks .rd-inbox-row .rd-badge{background:none;padding:0;max-width:none;display:flex;gap:8px;align-items:center;font-size:13px;font-weight:500;white-space:normal}
 .rd-tasks .rd-badge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
 .rd-tasks time{text-align:right;color:hsl(var(--muted-foreground));font-size:12px}
@@ -96,7 +98,7 @@
 @container (max-width:700px){
   .rd-history-row{grid-template-columns:74px 10px minmax(0,1fr) 86px;gap:9px;padding:0 4px}
   .rd-history-row span:first-of-type,.rd-history-row svg,.rd-tasks .rd-inbox-row>svg{display:none}
-  .rd-tasks .rd-inbox-row{grid-template-columns:28px minmax(0,1fr) auto;gap:4px 10px;padding:12px 6px}
+  .rd-tasks .rd-inbox-row{grid-template-columns:28px minmax(0,1fr) fit-content(30%);gap:4px 10px;padding:12px 6px}
   .rd-tasks .rd-inbox-agent,.rd-tasks .rd-inbox-name{grid-row:1/3}
   .rd-tasks .rd-badge,.rd-tasks time{grid-column:3;justify-self:end}
   .rd-work-head select{max-width:42%}
