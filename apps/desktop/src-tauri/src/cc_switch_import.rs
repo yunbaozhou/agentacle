@@ -149,6 +149,7 @@ pub async fn cc_switch_import(keys: Vec<String>) -> Result<CcSwitchImportResult,
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: provider.agent_id.to_string(),
+                agent_ids: None,
                 template_id: None,
                 name: provider.name.clone(),
                 remark: Some(IMPORT_REMARK.to_string()),

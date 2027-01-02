@@ -173,7 +173,9 @@ pub struct ProviderTemplate {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInstance {
     pub id: String,
+    /// Original template context, retained for existing connections and imports.
     pub agent_id: String,
+    pub agent_ids: Vec<String>,
     pub template_id: Option<String>,
     pub name: String,
     pub remark: Option<String>,
@@ -193,12 +195,20 @@ pub struct ProviderInstance {
     pub updated_at: DateTime<Utc>,
 }
 
+impl ProviderInstance {
+    pub fn serves_agent(&self, id: &str) -> bool {
+        self.agent_ids.iter().any(|agent| agent == id)
+    }
+}
+
 /// Input for creating a provider instance. `api_key` is stored via the secret
 /// store and only a `key_ref` is persisted on the instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewProviderInstance {
     pub agent_id: String,
+    #[serde(default)]
+    pub agent_ids: Option<Vec<String>>,
     pub template_id: Option<String>,
     pub name: String,
     pub remark: Option<String>,
@@ -221,6 +231,8 @@ pub struct NewProviderInstance {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProviderInstance {
     pub id: String,
+    #[serde(default)]
+    pub agent_ids: Option<Vec<String>>,
     pub name: String,
     pub remark: Option<String>,
     pub base_url: String,

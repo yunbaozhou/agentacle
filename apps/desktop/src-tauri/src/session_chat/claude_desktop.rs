@@ -151,6 +151,7 @@ impl Index {
     pub(super) fn missing(self) -> impl Iterator<Item = Entry> {
         self.0.into_iter().filter_map(|record| {
             Some(Entry {
+                trace_project_id: None,
                 target: Target {
                     agent_id: "claude".into(),
                     project_id: record.cwd.to_str()?.to_owned(),

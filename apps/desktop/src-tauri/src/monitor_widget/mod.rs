@@ -146,6 +146,15 @@ mod tests {
             .clone();
         hook.state = AgentSessionState::WaitingPermission;
         hook.last_activity_at = now;
+        #[cfg(windows)]
+        {
+            hook.project_path = std::path::PathBuf::from(
+                hook.project_path
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_uppercase(),
+            );
+        }
         events.push(hook.clone());
         hook.agent_id = "claude".into();
         events.push(hook);
@@ -159,6 +168,7 @@ mod tests {
             Some(format!("codex://threads/{desktop}"))
         );
         assert_eq!(thread.health, "amber");
+        assert_eq!(thread.phase, "waiting_for_permission");
         let other = rows.iter().find(|r| r.session_id == cli).unwrap();
         assert_eq!(other.health, "green");
         assert_eq!(other.project_id, thread.project_id);

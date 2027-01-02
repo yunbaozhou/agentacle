@@ -6,7 +6,7 @@
 
 **AI 编程智能体的统一控制中心。**
 
-让 Claude Code、Codex CLI、Gemini CLI 接入任意模型服务商，一键切换运行方案，看清每一个 Token 的去向。所有请求只经过运行在你本机的网关。
+让 Claude Code、Codex CLI、Gemini CLI 接入任意模型服务商，一键切换模型方案，看清每一个 Token 的去向。所有请求只经过运行在你本机的网关。
 
 [![CI](https://github.com/yunbaozhou/agentacle/actions/workflows/ci.yml/badge.svg)](https://github.com/yunbaozhou/agentacle/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE)
@@ -41,8 +41,8 @@ Claude Code / Codex CLI / Gemini CLI / IDE 插件
 
 | | |
 |---|---|
-| **模型连接** | 内置 DeepSeek、百炼、Kimi、MiniMax、OpenRouter、硅基流动、火山方舟、Anthropic 等模板，也支持任意 OpenAI 兼容或 Anthropic 兼容接口。见[服务商模板](../providers.md)。 |
-| **运行方案** | 把智能体的角色（Sonnet / Opus / Haiku、推理、工具、回退）映射到真实模型。每个智能体可保存多套方案，一键切换默认方案，或只在当前终端临时使用。 |
+| **服务商连接** | 内置 DeepSeek、百炼、Kimi、MiniMax、OpenRouter、硅基流动、火山方舟、Anthropic 等模板，也支持任意 OpenAI 兼容或 Anthropic 兼容接口。见[服务商模板](../providers.md)。 |
+| **模型方案** | 把智能体的角色（Sonnet / Opus / Haiku、推理、工具、回退）映射到真实模型。每个智能体可保存多套方案，一键切换默认方案，或只在当前终端临时使用。 |
 | **本地网关** | 仅监听回环地址的反向代理，在 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 之间做协议转换，支持流式输出。 |
 | **命令行无感接入** | `agt claude`、`agt codex`、`agt gemini` 通过网关启动官方 CLI。安装命令行代理后，直接输入 `claude` / `codex` / `gemini` 效果相同。 |
 | **用量分析** | 按项目、会话、方案、服务商拆解 Token 和费用，可下钻到单次请求和会话追踪。 |
@@ -85,8 +85,8 @@ Windows 是主要平台；macOS 和 Linux 安装包由同一条发布流水线�
 
 ## 快速开始
 
-1. 启动 Agentacle，打开**模型连接**，选择模板，粘贴 API Key 并保存。
-2. 打开**运行方案**，新建方案，为每个角色选择要使用的模型。
+1. 打开**智能体**，为已安装的工具关联已有连接，或在**服务商连接**中新建连接，选择可共用它的智能体。
+2. 打开**模型方案**，为智能体选择连接和模型。首次配置且只有一个可用连接和一个模型时，可以用**快速配置**预填，确认后保存。新 CLI 会话优先使用项目指定的方案，其次使用默认方案。
 3. 打开新终端，通过网关启动智能体：
 
 ```bash
@@ -106,7 +106,7 @@ agt scan                      # 检测已安装的智能体
 agt status                    # 查看智能体及各自将使用的方案
 
 agt claude                    # 通过网关启动 Claude Code
-agt claude list               # 列出运行方案
+agt claude list               # 列出模型方案
 agt claude pick <方案>        # 仅在当前终端使用某方案
 agt claude set <方案>         # 修改默认方案
 

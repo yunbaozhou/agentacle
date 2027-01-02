@@ -585,7 +585,7 @@ async fn selectable_agent_runtimes(store: &Store, agent_id: &str) -> Result<Vec<
         let Ok(instance) = store.get_instance(&runtime.provider_instance_id).await else {
             continue;
         };
-        if instance.agent_id != agent_id || !instance.enabled {
+        if !instance.serves_agent(agent_id) || !instance.enabled {
             continue;
         }
         if let Some(model_id) = runtime.model_id.as_deref() {
@@ -1694,7 +1694,11 @@ impl CliLogSink {
             activity_id: Some(activity_id),
             activity_type: Some(activity_type),
             activity_name: Some(activity_name),
-            correlation_id: None,
+            // A launcher can serve several native threads over its lifetime.
+            correlation_id: outcome
+                .agent_session_id
+                .as_ref()
+                .map(|id| format!("thread:{id}")),
             agent_id: Some(self.agent_id.clone()),
             agent_name: Some(self.agent_name.clone()),
             runtime_id: Some(self.runtime_id.clone()),

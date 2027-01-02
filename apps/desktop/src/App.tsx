@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/app-shell";
-import { pages } from "@/components/layout/sidebar";
+import { pages, type NavigationId } from "@/components/layout/sidebar";
 import { Workbench } from "@/components/dashboard/workbench";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
@@ -47,6 +47,13 @@ export default function App() {
     setActivePage(page);
     localStorage.setItem("agentacle-last-page", page);
   }, []);
+  function openChat(session: Parameters<typeof v2Api.openChat>[0] = null) {
+    return v2Api.openChat(session).catch(() => { toast.error(t("wb.openFailed")); });
+  }
+  function navigateFromShell(page: NavigationId) {
+    if (page === "session-center") void openChat();
+    else handleNavigate(page);
+  }
 
   useEffect(() => receiveNavigation((destination) => {
     handleNavigate(destination.page);
@@ -79,14 +86,6 @@ export default function App() {
     document.documentElement.lang = currentLocale;
   }, [i18n.language]);
 
-  const handleNavigateToProviders = useCallback(
-    (agentId?: string) => {
-      setProviderAgentFilter(agentId);
-      handleNavigate("providers");
-    },
-    [handleNavigate]
-  );
-
   // Keyboard shortcuts: Cmd/Ctrl + page index
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -112,18 +111,13 @@ export default function App() {
   }, [handleNavigate]);
 
   return (
-    <AppShell activePage={activePage} onNavigate={handleNavigate}>
+    <AppShell activePage={activePage} onNavigate={navigateFromShell}>
       <Suspense fallback={null}>
       {activePage === "dashboard" && (
-        <Workbench scope={target?.scope} onChat={(session, create) => {
-          void v2Api.openChat(session, create).catch(() => toast.error(t("wb.openFailed")));
-        }} />
+        <Workbench scope={target?.scope} onChat={openChat} />
       )}
       {activePage === "agents" && (
-        <AgentsPage
-          onAddProvider={(agentId) => {handleNavigateToProviders(agentId);setTarget({page:"providers",createConnection:true})}}
-          onNavigateProviders={(agentId) => handleNavigateToProviders(agentId)}
-        />
+        <AgentsPage />
       )}
       {activePage === "providers" && (
         <ProvidersPage initialAgentId={providerAgentFilter} initialAdd={target?.createConnection} onAgentChange={setProviderAgentFilter} />

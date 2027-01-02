@@ -25,14 +25,6 @@
 .tv-metrics div {min-width:0;padding:10px 12px;background:hsl(var(--muted)/.8);border-radius:7px}
 .tv-metrics b {display:block;margin-top:3px;font-size:17px;font-weight:600;overflow-wrap:anywhere}
 .tv-body {overflow:auto;flex:1;padding-bottom:26px;scroll-padding-top:40px}
-@supports not selector(::-webkit-scrollbar) {
-  .trace-view :is(.tv-body,.tv-layout aside,.tv-bars) {scrollbar-width:thin;scrollbar-color:hsl(var(--muted-foreground)/.36) transparent}
-}
-@supports selector(::-webkit-scrollbar) {
-  .trace-view :is(.tv-body,.tv-layout aside,.tv-bars)::-webkit-scrollbar {width:6px;height:6px}
-  .trace-view :is(.tv-body,.tv-layout aside,.tv-bars)::-webkit-scrollbar-thumb {border-radius:8px;background:hsl(var(--muted-foreground)/.36)}
-  .trace-view :is(.tv-body,.tv-layout aside,.tv-bars)::-webkit-scrollbar-thumb:hover {background:hsl(var(--muted-foreground)/.6)}
-}
 .tv-grid {display:grid;align-items:center;grid-template-columns:minmax(110px,28%) 1fr 76px;gap:14px;font-size:12px;padding:0 5px;min-height:33px;cursor:pointer;list-style:none}
 .tv-grid>span:last-child,.tv-grid>small:last-child {text-align:right}
 .tv-grid small:first-child {font-size:11px}

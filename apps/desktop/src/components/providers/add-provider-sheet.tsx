@@ -47,6 +47,8 @@ import { toast as planToast } from "sonner";
 
 interface AddProviderSheetProps {
   agent: V2Agent;
+  agents: V2Agent[];
+  preferredAgent?: string;
   templates: ProviderTemplate[];
   editingInstance?: ProviderInstance | null;
   onClose: () => void;
@@ -80,6 +82,8 @@ interface HeaderDraft {
  */
 export function AddProviderSheet({
   agent,
+  agents,
+  preferredAgent,
   templates,
   editingInstance,
   onClose,
@@ -91,17 +95,19 @@ export function AddProviderSheet({
   const updateInstance = useUpdateProviderInstanceMutation();
   const setModelsMutation = useSetModelsMutation();
   const isEditing = !!editingInstance;
-  const isWorkBuddy = agent.id === "workbuddy";
-  const isHarness = agent.id === "deepseek-harness";
+  const [assigned, setAssigned] = useState(() => editingInstance?.agentIds ?? (preferredAgent ? [preferredAgent] : []));
+  const assignmentChanged = assigned.length !== editingInstance?.agentIds.length ||
+    assigned.some(id => !editingInstance?.agentIds.includes(id));
+  const isWorkBuddy = assigned.includes("workbuddy");
+  const isHarness = assigned.includes("deepseek-harness");
   const usesModelList = isWorkBuddy || isHarness;
 
   // The custom fallback is appended when the agent has no templates of its own
   // (or none marked custom-proxy), so `selectedTemplate` always resolves.
   const customTemplate = useMemo(() => buildCustomTemplate(agent), [agent]);
   const augmentedTemplates = useMemo(() => {
-    const hasCustom = templates.some((tpl) => tpl.providerType === "custom-proxy");
-    return hasCustom ? templates : [...templates, customTemplate];
-  }, [templates, customTemplate]);
+    return [...templates.filter(tpl => tpl.defaultBaseUrl || tpl.id === editingInstance?.templateId), customTemplate];
+  }, [templates, customTemplate, editingInstance?.templateId]);
 
   const [templateId, setTemplateId] = useState<string>(
     editingInstance
@@ -481,6 +487,14 @@ export function AddProviderSheet({
 
   async function handleSave() {
     if (!selectedTemplate) return;
+    if (!assigned.length) {
+      setError(t("providerLibrary.selectAgent"));
+      return;
+    }
+    if (isWorkBuddy && protocolType !== "openai-compatible") {
+      setError(t("providerLibrary.workbuddyProtocol"));
+      return;
+    }
     const errors = validate({ skipKey: !usesModelList, requireKey: !isEditing });
     setFieldErrors(errors);
     if (Object.keys(errors).length) return;
@@ -507,6 +521,7 @@ export function AddProviderSheet({
       if (isEditing && editingInstance) {
         await updateInstance.mutateAsync({
           id: editingInstance.id,
+          agentIds: assignmentChanged ? assigned : undefined,
           name: name.trim(),
           remark: remark.trim() || null,
           baseUrl: baseUrl.trim(),
@@ -523,7 +538,8 @@ export function AddProviderSheet({
         });
       } else {
         const instance = await createInstance.mutateAsync({
-          agentId: agent.id,
+          agentId: assigned.includes(agent.id) ? agent.id : assigned[0],
+          agentIds: assigned,
           templateId: selectedTemplate.id === customTemplate.id ? null : selectedTemplate.id,
           name: name.trim(),
           remark: remark.trim() || null,
@@ -540,9 +556,9 @@ export function AddProviderSheet({
             providerInstanceId: instance.id,
             models: chosen,
           });
-          if (!usesModelList) planToast.success(t("wb.saved"), { duration: 12000, action: {
+          if (!usesModelList && assigned.length === 1) planToast.success(t("wb.saved"), { duration: 12000, action: {
             label: t("wb.create"),
-            onClick: () => navigate({page:"runtimes",scope:{agentId:agent.id,providerInstanceId:instance.id},createPlan:true}),
+            onClick: () => navigate({page:"runtimes",scope:{agentId:assigned[0],providerInstanceId:instance.id},createPlan:true}),
           }});
         }
       }
@@ -550,7 +566,8 @@ export function AddProviderSheet({
       if (isHarness) planToast.success(t("harness.saved"));
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message.includes("providerAgentInUse") ? t("providerLibrary.agentInUse") : message);
     }
   }
 
@@ -571,8 +588,7 @@ export function AddProviderSheet({
         <div>
           <div className="flex items-center gap-2">
             <SheetTitle>
-              {usesModelList && `${agent.name} · `}
-              {isEditing ? t("v2EditProvider") : t("v2AddProviderSheetTitle")}
+              {isEditing ? t("v2EditProvider") : t("v2AddProvider")}
             </SheetTitle>
           </div>
         </div>
@@ -636,6 +652,24 @@ export function AddProviderSheet({
 
       {selectedTemplate && (
         <div className="space-y-5">
+          <fieldset className="rounded-lg border bg-card p-4">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold" id="provider-agents-label">{t("providerLibrary.agents")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{t("providerLibrary.assignmentHint")}</p>
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-labelledby="provider-agents-label">
+              {agents.map(candidate => {
+                const checked = assigned.includes(candidate.id);
+                const unavailable = candidate.id === "workbuddy" && protocolType !== "openai-compatible";
+                return <label key={candidate.id} className="rd-agent-assignment" data-selected={checked}>
+                  <input type="checkbox" className="rd-check" checked={checked}
+                    disabled={saving || (!checked && unavailable)}
+                    onChange={() => setAssigned(previous => checked ? previous.filter(id => id !== candidate.id) : [...previous, candidate.id])} />
+                  {candidate.name}
+                </label>;
+              })}
+            </div>
+          </fieldset>
           {/* Identity + connection */}
           <section className="rounded-lg border bg-card p-4">
             <div className="grid gap-4 md:grid-cols-2">

@@ -216,6 +216,7 @@ mod tests {
             agent_id: "claude".into(),
             session_id: id.into(),
             project_id: path.into(),
+            trace_project_id: crate::workbench::project_key(std::path::Path::new(path)),
             title: None,
             health: "green",
             phase: "completed",

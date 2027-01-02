@@ -11,6 +11,7 @@ import {
   type CreateProviderInstanceInput,
   type CreateRuntimeInput,
   type Model,
+  type ProviderInstance,
   type SetModelsInput,
   type TimeGranularity,
   type UpdateMonitorEndpointInput,
@@ -85,15 +86,19 @@ export function useModelsQuery(providerInstanceId: string | undefined) {
  */
 export function useAllModelsForAgentQuery(agentId: string | undefined) {
   const { data: instances } = useProviderInstancesQuery(agentId);
+  return useProviderModelsQuery(instances, agentId);
+}
+
+export function useProviderModelsQuery(instances: ProviderInstance[] | undefined, scope = "all") {
+  const ids = instances?.map(instance => instance.id).sort() ?? [];
   return useQuery({
-    queryKey: ["v2", "all-models", agentId],
+    queryKey: ["v2", "all-models", scope, ids],
     queryFn: async () => {
-      if (!instances || instances.length === 0) return new Map<string, Model[]>();
       const results = await Promise.all(
-        instances.map((inst) =>
-          v2Api.listModels(inst.id).then(
-            (models) => ({ instanceId: inst.id, models }),
-            () => ({ instanceId: inst.id, models: [] as Model[] })
+        ids.map((instanceId) =>
+          v2Api.listModels(instanceId).then(
+            (models) => ({ instanceId, models }),
+            () => ({ instanceId, models: [] as Model[] })
           )
         )
       );
@@ -103,7 +108,7 @@ export function useAllModelsForAgentQuery(agentId: string | undefined) {
       }
       return map;
     },
-    enabled: !!agentId && !!instances && instances.length > 0,
+    enabled: ids.length > 0,
   });
 }
 
@@ -692,21 +697,24 @@ export function useSetWidgetPreferencesMutation() {
   });
 }
 
-export function useMonitorSnapshotQuery() {
+export function useMonitorSnapshotQuery(mode: "live" | "overview" = "live") {
   const queryClient = useQueryClient();
   useEffect(() => {
+    if (mode === "overview") return;
     // The backend announces every change (hook event, proxied request,
     // pushed status), so the view updates right away.
     const unlisten = listen("monitor-changed", () =>
       queryClient.invalidateQueries({ queryKey: ["v2", "monitor-snapshot"] }),
     );
     return () => void unlisten.then((stop) => stop());
-  }, [queryClient]);
+  }, [mode, queryClient]);
   return useQuery({
     queryKey: ["v2", "monitor-snapshot"],
     queryFn: () => v2Api.getMonitorSnapshot(),
-    refetchInterval: query => query.state.data?.summary.blue ? 1000 : 5000,
-    refetchIntervalInBackground: true,
+    staleTime: mode === "overview" ? 30_000 : 0,
+    retry: mode === "overview" ? false : undefined,
+    refetchInterval: mode === "overview" ? 30_000 : query => query.state.data?.summary.blue ? 1000 : 5000,
+    refetchIntervalInBackground: mode === "live",
   });
 }
 

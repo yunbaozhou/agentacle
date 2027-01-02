@@ -1,7 +1,9 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Cable, Plus, Route, Search, SlidersHorizontal } from "lucide-react";
-import { primaryModel } from "./runtime-card";
+import { Cable, Plus, Route, Search, SlidersHorizontal } from "lucide-react";
+import { PlanSummary, isProjectPath } from "./plan-summary";
+import { singleChatModel } from "./model-selection";
+import { ConnectionPicker } from "../providers/connection-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/layout/page-header";
@@ -16,7 +18,7 @@ import { GatewayCard } from "@/components/runtimes/gateway-card";
 import { PluginCompatEntry } from "@/components/runtimes/plugin-compat-entry";
 import { AgentLaunchModeCard } from "@/components/runtimes/agent-launch-mode-card";
 import {
-  useAgentLaunchModeQuery,
+  useModelsQuery,
   useAllModelsForAgentQuery,
   useRuntimesQuery,
   useV2AgentsQuery,
@@ -61,7 +63,10 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
   const [pendingDelete, setPendingDelete] = useState<Runtime | null>(null);
   const [searchQuery, setSearchQuery] = useState(initial?.scope?.runtimeId ?? "");
 
-  const activeAgentId = agentId ?? agents?.[0]?.id;
+  const [picker, setPicker] = useState(false);
+  const [quickName, setQuickName] = useState<string>();
+  const [project, setProject] = useState(isProjectPath(initial?.scope?.projectId) ? initial.scope.projectId : undefined);
+  const activeAgentId = agentId || agents?.[0]?.id;
   const isHarness = activeAgentId === "deepseek-harness";
   const activeAgentName =
     agents?.find((agent) => agent.id === activeAgentId)?.name ?? activeAgentId;
@@ -71,11 +76,10 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
   const { data: models } = useAllModelsForAgentQuery(
     runtimes?.some((plan) => plan.modelId) ? activeAgentId : undefined,
   );
-  const mode = useAgentLaunchModeQuery(isHarness || activeAgentId === "workbuddy" ? undefined : activeAgentId);
-  const defaultPlan = runtimes?.find((runtime) => runtime.isDefault);
-  const defaultProvider = instances?.find((instance) => instance.id === defaultPlan?.providerInstanceId);
-  const defaultModel = defaultPlan && primaryModel(defaultPlan,
-    models?.get(defaultPlan.providerInstanceId)?.find(m => m.id === defaultPlan.modelId)?.modelName);
+  const enabled = instances?.filter(i => i.enabled);
+  const sole = runtimes?.length === 0 && enabled?.length === 1 ? enabled[0] : undefined;
+  const quickModels = useModelsQuery(sole?.id);
+  const quickModel = sole && !quickModels.isError && singleChatModel(quickModels.data?.filter(m => m.providerInstanceId === sole.id));
   const useRuntime = useUseRuntimeMutation();
   const deleteRuntime = useDeleteRuntimeMutation();
   const checkHealth = useCheckProviderHealthMutation();
@@ -213,23 +217,24 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
 
   function handleDrawerClose() {
     setDrawerOpen(false);
+    setQuickName(undefined);
     setEditing(null);
     setAddProviderId(undefined);
   }
 
-  const hasConnections = !!instances?.length;
+  const hasConnections = !!enabled?.length;
   const ready = !loadingAgents && !isLoading && !waiting && !failed && !connectionError && !agentsFailed;
   const hasPlans = ready && !!runtimes?.length;
 
   return (
     <>
-      <PageHeader title={t("runtimes")} description={t(isHarness ? "harness.plans" : "setup.plans")}>
+      <PageHeader title={t("runtimes")}>
         {activeAgentId && (
           <Button variant="outline" size="sm" onClick={() => navigate({page:"providers",scope:{agentId:activeAgentId}})}>
             <Cable />{t("providers")}
           </Button>
         )}
-        {hasPlans && activeAgentId && (
+        {hasPlans && hasConnections && activeAgentId && (
           <Button size="sm" onClick={handleAddFromPage}>
             <Plus />{t("v2AddRuntime")}
           </Button>
@@ -238,6 +243,7 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
       {!!agents?.length && activeAgentId && (
         <AgentTabs agents={agents} activeId={activeAgentId} onChange={(id) => {
           setAgentId(id);
+          setProject(undefined);
           onAgentChange(id);
           setSearchQuery("");
         }} />
@@ -277,37 +283,10 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
           </>}
         </div>
       )}
-      {hasPlans && (
-        <div className="rd-panel rd-plan-status" role="status">
-          <div className="rd-plan-route">
-            <div className="flex-1">
-              <small>{t("planDefault")}</small>
-              <strong className="block truncate text-primary" title={defaultPlan?.name}>
-                {defaultPlan?.name ?? t("v2NoActiveRuntime")}
-              </strong>
-            </div>
-            <ArrowRight size={14} />
-            <div className="flex-1">
-              <small>{t("setup.provider")}</small>
-              <span className="block truncate" title={defaultProvider?.name}>{defaultProvider?.name ?? "—"}</span>
-            </div>
-            <ArrowRight size={14} />
-            <div className="flex-1">
-              <small>{t("setup.primary")}</small>
-              <span className="block truncate font-mono" title={defaultModel}>{defaultModel || "—"}</span>
-            </div>
-          </div>
-          {defaultProvider && !defaultProvider.enabled && <span className="rd-badge rd-gray">{t("v2Disabled")}</span>}
-          {isHarness ? null : mode.isError ? (
-            <button className="text-primary" onClick={() => void mode.refetch()}>
-              {t("v2LaunchModeTitle")} · {t("deck.retry")}
-            </button>
-          ) : mode.data === "official" ? (
-            <button className="rd-amber rounded-md px-2 py-1" onClick={() => setSettingsOpen(true)}>{t("planDirect")}</button>
-          ) : (
-            <p className="w-full text-xs text-muted-foreground">{t("runtimesDesc")}</p>
-          )}
-        </div>
+      {ready && activeAgentId && (hasPlans || ["claude", "codex", "gemini"].includes(activeAgentId)) && (
+        <PlanSummary key={activeAgentId} agentId={activeAgentId} plans={runtimes ?? []}
+          instances={instances ?? []} models={models} project={project} onProject={setProject}
+          onSettings={() => setSettingsOpen(true)} />
       )}
       {failed || connectionError || agentsFailed ? (
         <div className="rd-empty rd-panel" role="alert">
@@ -329,16 +308,19 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
           className="rd-panel"
           icon={Route}
           title={t("v2NoRuntimes")}
-          description={t(hasConnections ? "v2NoRuntimesDesc" : "planNeedsConnection")}
+          description={quickModel ? t("plans.quickHint", {provider:sole.name, model:quickModel})
+            : t(hasConnections ? "v2NoRuntimesDesc" : "planNeedsConnection")}
           action={activeAgentId && (
-            <Button
-              size="sm"
-              onClick={hasConnections ? handleAddFromPage : () => navigate({
-                page: "providers", scope: { agentId: activeAgentId }, createConnection: true,
-              })}
-            >
-              <Plus />{t(hasConnections ? "v2AddRuntime" : "wb.connect")}
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              {quickModel && <Button size="sm" onClick={() => {
+                setQuickName(sole.name + " · " + quickModel);
+                handleAddFromSection(sole.id);
+              }}>{t("plans.quick")}</Button>}
+              <Button size="sm" variant={quickModel ? "outline" : "default"}
+                onClick={hasConnections ? handleAddFromPage : () => setPicker(true)}>
+                <Plus />{t(hasConnections ? "v2AddRuntime" : "wb.connect")}
+              </Button>
+            </div>
           )}
         />
       ) : !visibleGroups.length ? (
@@ -379,11 +361,14 @@ export function RuntimesPage({ initial, initialAgentId, onAgentChange }: {
       )}
       {activeAgentId && !isHarness && (
         <div className="mt-4">
-          <RecentRequest agentId={activeAgentId} projectId={initial?.scope?.projectId} />
+          <RecentRequest agentId={activeAgentId} projectId={project} />
         </div>
       )}
 
+      {picker && activeAgentId && <ConnectionPicker agentId={activeAgentId}
+        agentName={activeAgentName ?? activeAgentId} onClose={() => setPicker(false)} />}
       <EditRuntimeDrawer
+        quickName={quickName}
         open={drawerOpen}
         agentId={activeAgentId ?? ""}
         agentName={activeAgentName}

@@ -71,6 +71,7 @@ export interface ProviderTemplate {
 }
 
 export interface ProviderInstance {
+  agentIds: string[];
   id: string;
   agentId: string;
   templateId?: string | null;
@@ -136,6 +137,7 @@ export interface Runtime {
 // ── Inputs ──
 
 export interface CreateProviderInstanceInput {
+  agentIds?: string[];
   agentId: string;
   templateId?: string | null;
   name: string;
@@ -152,6 +154,7 @@ export interface CreateProviderInstanceInput {
 }
 
 export interface UpdateProviderInstanceInput {
+  agentIds?: string[];
   id: string;
   name: string;
   remark?: string | null;
@@ -1100,6 +1103,7 @@ export interface MonitorSummary {
 
 export type ChatTarget = Pick<WorkbenchSession, "agentId" | "projectId" | "sessionId">;
 export interface ChatSession extends ChatTarget {
+  traceProjectId?: string | null;
   claudeDesktop?: "linked" | "missing";
   title?: string | null;
   projectName: string;
@@ -1194,6 +1198,7 @@ export interface ChatTurn {
 }
 
 export interface WorkbenchSession {
+  traceProjectId?: string;
   title?: string | null;
   agentId: string;
   projectId: string;

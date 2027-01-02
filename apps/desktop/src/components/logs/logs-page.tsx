@@ -89,20 +89,23 @@ function Trace({q}:{q:Requests}) {
   const [traceKey,setTraceKey]=useState("");
   const traceRows=traceKey?q.all.filter(x=>x.key===traceKey || (!x.key && x.r.id===traceKey)):[];
   const current=rows.find(x=>x.r.id===selected);
+  const [expanded,setExpanded]=useState<Set<string>>(new Set());
+  const [showTurns,setShowTurns]=useState(false);
   const sessions=groupRows(rows,x=>x.session);
   const grouped=view.mode==="session" || (view.mode==="auto" && sessions.some(g=>g.items[0].key && g.items.length>1));
   const groups=grouped?sessions:rows.map(x=>({id:x.r.id,items:[x]}));
   const size=30,start=(Math.min(view.page,Math.ceil(groups.length/size))-1)*size;
   function request(x:Row) {
     const {r}=x;
-    const description=x.title || ((x.key||q.aliases[x.session])?name(x,"session"):"");
+    const description=grouped ? "" : ((x.key||q.aliases[x.session])?name(x,"session"):"");
     const context=description?(q.sessionContext(x)||name(x,"project")):
       (x.key||q.aliases[x.session]?name(x,"session"):name(x,"agent")+" · "+(x.linked?name(x,"project"):l("unlinked")));
     return <tr key={r.id} className="cursor-pointer" onClick={()=>select(r.id)}>
       <td><button>{new Date(r.createdAt).toLocaleString()}</button>
         {description && <small className="block truncate" title={description}>{description}</small>}
-        <small className="block truncate" title={context}>{context}</small></td>
-      <td>{x.model}<small>{name(x,"provider")}</small></td>
+        {!grouped && <small className="block truncate" title={context}>{context}</small>}</td>
+      <td title={x.model}>{x.model}</td>
+      <td title={name(x,"provider")+" · "+x.provider}>{name(x,"provider")}</td>
       <td className={x.ok?"":"text-destructive"}>{r.statusCode??"—"}{r.trace?.fallbackStatus && <small>{l("fallback")}</small>}</td>
       <td>{ms(x.ms)}<small>{l(r.trace?.completedMs!=null?"completed":"recorded")}</small></td>
       <td>{x.measured?num(x.measured):r.usageSource==="estimated"?num(x.estimate):r.usageSource==="reported"?"0":"—"}<small>{l(r.usageSource)}</small></td>
@@ -111,34 +114,43 @@ function Trace({q}:{q:Requests}) {
   }
   function session(g:typeof groups[number]) {
     if(!grouped)return request(g.items[0]);
-    const turns=groupRows(g.items,x=>x.key && x.r.turnId ? x.r.turnId : "calls");
+    const open=expanded.has(g.id);
     const a=stats(g.items);
-    return <tr key={g.id}><td colSpan={6}>
-      <details className="rv-session"><summary>
-        <span>{!g.items[0].key && <small className="rv-tag">{l("slot")}</small>}{name(g.items[0],"session")}</span>
-        <small>{name(g.items[0],"project")} · {l("count")} {a.count} · {l("success")} {pct(a.count-a.failed,a.count)}</small>
-        <strong>{a.reported?num(a.measured):"—"} {l("measured")}{a.estimate>0 && " · "+num(a.estimate)+" "+l("estimate")}</strong>
-      </summary>
-        {g.items[0].key && <button className="rv-action" onClick={()=>setTraceKey(g.id)}>{l("sessions")}</button>}
-        <table className="rv-table"><tbody>{turns.map(g=><Fragment key={g.id}>
-          {turns.length>1 && <tr><td colSpan={6} className="bg-muted/50">{l("turn")} {g.items[0].r.turnIndex??"—"} · {g.items.length} {l("count")} · {num(stats(g.items).measured)} {l("measured")}</td></tr>}
-          {g.items.map(request)}
-        </Fragment>)}</tbody></table>
-      </details>
-    </td></tr>
+    const turns=open && showTurns ? groupRows(g.items,x=>x.r.turnId||"calls") : [];
+    return <Fragment key={g.id}>
+      <tr><td colSpan={7}>
+        <div className="rv-group">
+          <button aria-expanded={open} onClick={()=>setExpanded(old=>{
+            const next=new Set(old);
+            if(open)next.delete(g.id);else next.add(g.id);
+            return next;
+          })}>
+            <span className="block truncate">{!g.items[0].key && <small className="rv-tag">{l("slot")}</small>}{name(g.items[0],"session")}</span>
+            <small>{q.sessionContext(g.items[0])} · {l("count")} {a.count} · {l("success")} {pct(a.count-a.failed,a.count)}</small>
+          </button>
+          {g.items[0].key && <button className="rv-action" onClick={()=>setTraceKey(g.id)}>{l("sessions")}</button>}
+          <strong>{a.reported?num(a.measured):"—"} {l("measured")}{a.estimate>0 && " · "+num(a.estimate)+" "+l("estimate")}</strong>
+        </div>
+      </td></tr>
+      {open && (turns.length>1 ? turns.map(turn=><Fragment key={turn.id}>
+        <tr><td colSpan={7} className="bg-muted/50">{l("turn")} {turn.items[0].r.turnIndex??"—"} · {turn.items.length} {l("count")} · {num(stats(turn.items).measured)} {l("measured")}</td></tr>
+        {turn.items.map(request)}
+      </Fragment>) : g.items.map(request))}
+    </Fragment>
   }
   return <section className="rd-panel">
     <div className="rv-line">
       <div className="rv-switch">{["request","session"].map(k=>
         <button key={k} aria-pressed={grouped===(k==="session")} onClick={()=>update({mode:k})}>{l(k)}</button>)}</div>
+      {grouped && <label className="rv-note flex items-center gap-2"><input type="checkbox" checked={showTurns} onChange={e=>setShowTurns(e.target.checked)}/>{l("turn")}</label>}
       <span className="rv-note" title={l("timingNote")}>{grouped && <>{l("session")} {sessions.filter(g=>g.items[0].key).length} · {l("slot")} {sessions.filter(g=>!g.items[0].key).length} · </>}{l("count")} {rows.length}</span>
     </div>
-    <div className="overflow-x-auto"><table className="rv-table"><thead><tr>
-      {["time","model","status","duration","tokens","cost"].map(k=><th key={k}>{l(k)}</th>)}
-    </tr></thead><tbody>{groups.slice(start,start+size).map(session)}</tbody></table></div>
+    <table className="rv-table rv-requests"><thead><tr>
+      {["time","model","provider","status","duration","tokens","cost"].map(k=><th key={k}>{l(k)}</th>)}
+    </tr></thead><tbody>{groups.slice(start,start+size).map(session)}</tbody></table>
     <Pager total={groups.length} size={size} q={q}/>
     {current && <Detail q={q} x={current} close={()=>select("")} trace={()=>{select("");setTraceKey(current.key||current.r.id)}}/>}
-    {traceRows.length>0 && <SessionTrace requests={traceRows.map(x=>x.r)} title={traceRows[0].title|| (traceRows[0].key?name(traceRows[0],"session"):l("request"))} close={()=>setTraceKey("")}/>}
+    {traceRows.length>0 && <SessionTrace requests={traceRows.map(x=>x.r)} title={traceRows[0].key?name(traceRows[0],"session"):l("request")} close={()=>setTraceKey("")}/>}
   </section>
 }
 
@@ -151,7 +163,7 @@ function Detail({q,x,close,trace:openTrace}:{q:Requests;x:Row;close:()=>void;tra
     <SheetDescription>{new Date(r.createdAt).toLocaleString()} · {r.requestPath}</SheetDescription>
     <button className="rv-action" onClick={openTrace}>{l("sessions")}</button>
     {!x.ok && <p className="text-sm text-destructive">{t(diagnosticKey(r.statusCode))} · {r.errorMessage}</p>}
-    {pairs([["agent",name(x,"agent")],["project",r.projectPath||name(x,"project")],[x.key?"session":"slot",x.title||name(x,"session")],["identity",trace?l(trace.identity):"—"],["id",r.id]])}
+    {pairs([["agent",name(x,"agent")],["project",r.projectPath||name(x,"project")],[x.key?"session":"slot",name(x,"session")],["identity",trace?l(trace.identity):"—"],["id",r.id],["session",r.sessionId]])}
     <form className="rv-switch" onSubmit={e=>{
       e.preventDefault();
       q.rename(x.session,String(new FormData(e.currentTarget).get("alias")??""));
@@ -168,7 +180,7 @@ function Detail({q,x,close,trace:openTrace}:{q:Requests;x:Row;close:()=>void;tra
       {x.linked && <button type="button" onClick={()=>{q.link(x.key,"");close()}}>{l("unlink")}</button>}
     </form>}
     <h3>{l("route")}</h3>
-    {pairs([["runtime",name(x,"runtime")],["provider",name(x,"provider")],["requested",trace?.requestedModel],["initial",trace?.initialModel],["model",x.model],
+    {pairs([["runtime",name(x,"runtime")],["provider",[name(x,"provider"),r.providerInstanceId].filter(Boolean).join(" · ")],["requested",trace?.requestedModel],["initial",trace?.initialModel],["model",x.model],
       ["fallback",trace?trace.fallbackStatus??l("no"):"—"],["retry",trace?l(trace.optionRetry?"yes":"no"):"—"],
       ["recorded",ms(r.durationMs)],["first",ms(trace?.firstChunkMs)],["completed",ms(trace?.completedMs)]])}
     <h3>{l("tokens")}</h3>

@@ -1,167 +1,205 @@
-import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { activityDay, agentNames, recentCompletions, targetKey, taskPriority } from "./work-activity";
+import { readKeys, removedKey, traceLabelsKey } from "./session-inventory";
+import { Fragment, lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Layers3, Hourglass, Play, CheckCircle2, Plus, Search, ArrowUpRight, RefreshCw, MessagesSquare,
-} from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, Cable, CircleCheck, Inbox } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { useMonitorSnapshotQuery } from "@/lib/query/v2-hooks";
-import { v2Api, type MonitorHealth, type RequestScope, type WorkbenchSession } from "@/lib/v2-api";
-import { navigate, sessionLabel, sessionRows } from "@/lib/workbench";
-import { PageHeader } from "../layout/page-header";
-import { TodayUsage } from "./today-usage";
-import { SessionTrace } from "../logs/session-trace";
+import { useAllProviderInstancesQuery, useMonitorSnapshotQuery } from "@/lib/query/v2-hooks";
+import { v2Api, type ChatTarget, type RequestScope } from "@/lib/v2-api";
+import { navigate, sessionRows } from "@/lib/workbench";
+import { fingerprint, labelsKey, useSessionAliases } from "@/lib/session-labels";
 import { getAgentLogo } from "@/lib/agent-logos";
+import { PageHeader } from "../layout/page-header";
+const Resources = lazy(() => import("./today-usage").then(module => ({ default: module.Resources })));
+const TodayUsage = lazy(() => import("./today-usage").then(module => ({ default: module.TodayUsage })));
 
-const rank = { amber: 0, red: 1, blue: 2, green: 3, gray: 4 };
-const categories = ["all", "attention", "blue", "green"] as const;
-
-export function Workbench({ scope, onChat }: { scope?: RequestScope; onChat: (session: WorkbenchSession | null, create?: boolean) => void }) {
+export function Workbench({ scope, onChat }: { scope?: RequestScope; onChat: (session?: ChatTarget) => void }) {
   const { t } = useTranslation();
-  const query = useMonitorSnapshotQuery();
-  const [selected, select] = useState(scope);
-  const selectedButton = useRef<HTMLButtonElement>(null);
-  const [filter, setFilter] = useState<string>("all");
-  const [term, setTerm] = useState("");
-  const [agentId, setAgentId] = useState("");
+  const [health,setHealth]=useState("");
+  const [tab,setTab]=useState<"summary"|"activity"|"resources">("summary");
+  return <section className="rd-overview">
+    <PageHeader title={t("dashboard")} />
+    <div className="rd-tabs">{(["summary","activity","resources"] as const).map(key=>
+      <button key={key} aria-pressed={tab===key} onClick={()=>{setHealth("");setTab(key)}}>{t("overview."+key)}</button>)}</div>
+    <div className="rd-overview-stack">
+      {tab==="resources" ? <Suspense fallback={<div className="rd-empty">{t("loading")}</div>}><Resources/></Suspense> :
+        <ActivityPanel key={tab} scope={scope} onChat={onChat} activity={tab==="activity"} health={health} openActivity={(filter="")=>{setHealth(filter);setTab("activity")}}/>}
+    </div>
+  </section>;
+}
+
+function ActivityPanel({scope,onChat,activity,health,openActivity}:{scope?:RequestScope;onChat:(session?:ChatTarget)=>void;activity:boolean;health:string;openActivity:(filter?:string)=>void}) {
+  const { t, i18n } = useTranslation();
+  const monitor = useMonitorSnapshotQuery("overview");
+  const connections = useAllProviderInstancesQuery();
   const [opening, setOpening] = useState<string>();
-  const [trace, setTrace] = useState<WorkbenchSession>();
-  useEffect(() => {
-    select(scope);
-    setFilter("all");
-    setTerm("");
-    setAgentId(scope?.agentId && !scope.projectId ? scope.agentId : "");
-  }, [scope]);
-
-  const rows = (query.data?.agents ?? []).flatMap((agent) =>
-    sessionRows(agent, query.data?.sessions)
-  ).sort((a, b) =>
-    rank[a.status.health] - rank[b.status.health] ||
-    (a.status.health === "amber" ? -1 : 1) *
-      (a.status.activityAgeSeconds - b.status.activityAgeSeconds) ||
-    a.key.localeCompare(b.key)
-  );
-  const match = (status: { health: MonitorHealth }, tab: string) =>
-    tab === "all" || (tab === "attention" ? rank[status.health] < 2 : status.health === tab);
-  const filtered = rows.filter(({ agent, project, session }) =>
-    (!agentId || agent.agentId === agentId) &&
-    [agent.name, project.path, project.name, session?.title, session?.sessionId].join(" ")
-      .toLowerCase().includes(term.trim().toLowerCase())
-  );
-  const visible = filtered.filter((r) => match(r.status, filter));
-  const current = visible.find(({ agent, project, session }) =>
-    (!selected?.agentId || agent.agentId === selected.agentId) &&
-    project.projectId === selected?.projectId &&
-    (!selected.sessionId || session?.sessionId === selected.sessionId)
-  );
-  useEffect(() => {
-    selectedButton.current?.scrollIntoView({ block: "nearest" });
-  }, [selected, current?.key]);
-
-  async function openSession(key: string, session?: WorkbenchSession) {
-    if (opening || !session || session.action === "unavailable") return;
-    setOpening(key);
-    try {
-      if (!(await v2Api.openSession(session))) toast.error(t("wb.openFailed"));
-    } catch {
-      toast.error(t("wb.openFailed"));
-    } finally {
-      setOpening(undefined);
+  const snapshot = monitor.data;
+  const aliases=useSessionAliases(snapshot?.sessions);
+  const rows = (snapshot?.agents ?? []).flatMap(agent => sessionRows(agent, snapshot?.sessions));
+  const attention = rows.filter(({ status }) => status.health === "amber" || status.health === "red")
+    .sort((a, b) => Number(b.status.health === "amber") - Number(a.status.health === "amber") ||
+      a.status.activityAgeSeconds - b.status.activityAgeSeconds || a.key.localeCompare(b.key));
+  const running = rows.filter(({status})=>status.health==="blue");
+  const history = useQuery({
+    queryKey: ["trace-sessions"], queryFn: () => v2Api.listTraceSessions(), enabled: activity,
+    staleTime: 60_000, refetchInterval: activity ? 60_000 : false, retry: false,
+  });
+  const [labels,setLabels]=useState(new Map<string,string|null>());
+  useEffect(()=>{
+    if (!activity || !history.data) return;
+    let generation=0;
+    async function read() {
+      const request=++generation;
+      const result=new Map<string,string|null>();
+      try {
+        const refs=JSON.parse(localStorage.getItem(traceLabelsKey)??"{}");
+        const names=JSON.parse(localStorage.getItem(labelsKey)??"{}");
+        const removed=readKeys(removedKey);
+        if(Object.keys(refs).length) await Promise.all((history.data??[]).map(async s=>{
+          const key=targetKey(s);
+          const token=refs[await fingerprint(key)];
+          if(removed.has(token)) result.set(key,null);
+          else if(names[token]?.alias) result.set(key,names[token].alias);
+        }));
+      } catch { /* Native titles remain available without local labels. */ }
+      if(generation===request)setLabels(result);
     }
+    const changed=(e:StorageEvent)=>{if([removedKey,traceLabelsKey,labelsKey].includes(e.key??""))void read()};
+    void read();
+    window.addEventListener("storage",changed);
+    return ()=>{generation++;window.removeEventListener("storage",changed)};
+  },[activity,history.data]);
+  const current = [...attention, ...running].sort((a,b) =>
+    taskPriority(a.status)-taskPriority(b.status) || a.status.activityAgeSeconds-b.status.activityAgeSeconds);
+  const activeTargets = current.flatMap(row => row.session ? [{...row.session,projectId:row.session.traceProjectId??row.session.projectId}] : []);
+  const completed = recentCompletions((history.data ?? []).filter(s => labels.get(targetKey(s))!==null), activeTargets);
+  const projects = new Map(current.filter(x=>x.project.name!=="__unattributed__")
+    .map(x=>[x.session?.traceProjectId||x.project.path||x.project.projectId,x.project.name]));
+  const activeCount = projects.size;
+  const agents = new Map(current.map(x=>[x.agent.agentId,x.agent.name]));
+  for (const s of completed) {
+    projects.set(s.projectId, s.projectName||t("widgetUnattributedProject"));
+    if (!agents.has(s.agentId)) agents.set(s.agentId,agentNames[s.agentId]??s.agentId);
   }
-  const refresh=()=>query.refetch();
-  const icons=[Layers3,Hourglass,Play,CheckCircle2];
-  return <section>
-    <PageHeader title={t("dashboard")} description={t("chat.subtitle")}>
-      <TodayUsage />
-      <Button size="sm" variant="outline" onClick={()=>navigate({page:"providers",createConnection:true})}><Plus className="size-4"/>{t("wb.connect")}</Button>
-      <Button size="sm" variant="outline" onClick={()=>onChat(null)}><MessagesSquare />{t("chat.title")}</Button>
-      <Button size="sm" onClick={()=>onChat(null,true)}><Plus />{t("chat.create")}</Button>
-    </PageHeader>
-    <div className="rd-states rd-panel">
-      {categories.map((tab,i)=>{const Icon=icons[i];return <button key={tab} aria-pressed={filter===tab} onClick={()=>{setFilter(tab);select(undefined)}}>
-        <span className={"rd-state-icon rd-"+tab}><Icon size={17}/></span>
-        <span>{t("wb."+tab)}</span><b>{query.data?filtered.filter(r=>match(r.status,tab)).length:"—"}</b>
-      </button>})}
-    </div>
-    <div className="rd-tools">
-      <label className="rd-search"><Search size={15}/><input aria-label={t("wb.search")} placeholder={t("wb.search")} value={term} onChange={e=>setTerm(e.target.value)}/></label>
-      <select className="max-w-40" aria-label={t("agents")} value={agentId} onChange={e=>setAgentId(e.target.value)}>
-        <option value="">{t("deck.allAgents")}</option>
-        {query.data?.agents.map(a=><option key={a.agentId} value={a.agentId}>{a.name}</option>)}
-      </select>
-      <button className="ml-auto flex items-center gap-2 text-xs text-muted-foreground" onClick={refresh} aria-label={t("wb.refresh")} title={t("wb.refresh")}>
-        {query.data&&new Date(query.data.checkedAt).toLocaleTimeString()} <RefreshCw size={14} className={query.isFetching?"animate-spin":""}/>
-      </button>
-    </div>
-    {query.isError&&<div role="alert" className="mb-3 flex items-center gap-3 text-destructive">{t("wb.stale")}<Button variant="outline" size="sm" onClick={refresh}>{t("wb.refresh")}</Button></div>}
-      <div className="rd-panel rd-rows">
-        {query.isPending?<div className="rd-empty">{t("loading")}</div>:
-        visible.length===0?<div className="rd-empty"><Layers3 size={24}/>{t(rows.length?"wb.none":query.isError?"wb.stale":"wb.empty")}
-        {rows.length?<Button variant="outline" onClick={()=>{setTerm("");setFilter("all");setAgentId("")}}>{t("wb.clear")}</Button>:<Button variant="outline" onClick={()=>navigate({page:"help"})}>{t("helpQuickStartTitle")}</Button>}</div>:
-        <>
-        <div className="rd-project rd-columns">
-          <span>{t("wb.conversation")}</span>
-          <span className="rd-agent-name">{t("agents")}</span>
-          <span>{t("logStatus")}</span>
-          <span className="text-right">{t("deck.activity")}</span>
-          <span className="text-right">{t("wb.action")}</span>
-        </div>
-        {visible.map(({ key, agent, project: p, session, status }) => {
-          const logo = getAgentLogo(agent.agentId);
-          const name = p.name === "__unattributed__" ? t("widgetUnattributedProject") : p.name;
-          const id = session?.sessionId;
-          const action = session?.action ?? "unavailable";
-          const canChat = session && !session.sessionId.startsWith("cli-session-");
-          const active = current?.key === key;
-          const label = sessionLabel(id);
-          return (
-            <div className="rd-session-row" key={key}>
-            <button
-              ref={active ? selectedButton : undefined}
-              className="rd-project"
-              aria-current={active ? "true" : undefined}
-              aria-busy={opening === key}
-              disabled={(!canChat && action === "unavailable") || !!opening}
-              title={[session?.title, p.path || name, id, !canChat && action === "unavailable" && t("wb.noTarget")].filter(Boolean).join("\n")}
-              onClick={() => canChat ? onChat(session) : void openSession(key, session)}
-            >
-              <span className="min-w-0">
-                <span className="flex items-center gap-2">
-                  <b className="truncate">{session?.title || name}</b>
-                  {label && <span className="font-mono text-xs text-muted-foreground shrink-0" title={id}>{label}</span>}
-                </span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  <span className="rd-agent-small">{agent.name} · </span>
-                  {session?.title && name + " · "}{p.path || p.projectId}
-                </span>
-              </span>
-              <span className="rd-agent-name">
-                {logo ? <img src={logo} alt="" className="rd-project-logo" /> : <Layers3 size={18} />}
-                <span className="truncate">{agent.name}</span>
-              </span>
-              <span className={"rd-badge rd-" + status.health}>
-                {t("widgetPhase." + status.phase, { defaultValue: status.phase })}
-              </span>
-              <time className="text-right tabular-nums text-muted-foreground">
-                {new Date(status.lastActivityAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              </time>
-              <span className="flex items-center justify-end gap-1 text-xs">
-                {canChat ? <><MessagesSquare size={14} />{t("chat.open")}</> : opening === key ? <RefreshCw size={14} className="animate-spin" /> : <>
-                  {t(action === "unavailable" ? "wb.unavailableTarget" : "wb." + action)}
-                  {action !== "unavailable" && <ArrowUpRight size={14} aria-hidden />}
-                </>}
-              </span>
-            </button>
-            {session && ["claude","codex","workbuddy"].includes(session.agentId) &&
-              <button className="rd-trace-link" onClick={() => setTrace(session)}
-                aria-label={t("analysis.sessions") + " · " + (session.title || label)}>{t("traceView.open")}</button>}
-            </div>
-          );
-        })}
-        </>}
-      </div>
-    {trace && <SessionTrace session={trace} close={() => setTrace(undefined)} />}
-    {selected?.projectId&&!current&&!query.isLoading&&<button className="mt-3 text-primary" onClick={()=>navigate({page:"logs",scope:selected})}>{t("wb.stale")} · {t("logs")}</button>}
-  </section>
+  const [expanded,setExpanded]=useState(false);
+  const [showHistory,setShowHistory]=useState(false);
+  const [agentId,setAgent]=useState("");
+  const [project,setProject]=useState("");
+  const matches=(agent:string,path:string)=>(!agentId||agent===agentId)&&(!project||project===path);
+  const visible=activity ? current.filter(row=>
+    (!health||row.status.health===health)&&matches(row.agent.agentId,row.session?.traceProjectId||row.project.path||row.project.projectId)) : attention;
+  const past=completed.filter(s=>matches(s.agentId,s.projectId));
+  const limit=activity?12:3;
+  const now=new Date();
+  const clock=new Intl.DateTimeFormat(i18n.language,{hour:"2-digit",minute:"2-digit"});
+  const date=new Intl.DateTimeFormat(i18n.language,{month:"short",day:"numeric"});
+  const age=(seconds:number)=>seconds<60?t("justNow"):seconds<3600?
+    t("widgetAgeMinutes",{count:Math.floor(seconds/60)}):t("widgetAgeHours",{count:Math.floor(seconds/3600)});
+  const count=(n:number)=>snapshot?n:"—";
+  const statusBar=<div className="rd-status-strip">
+    <button onClick={()=>openActivity("blue")}><i className="bg-primary"/>{t("wb.blue")} <b>{count(running.length)}</b></button>
+    <button onClick={()=>openActivity("amber")}><i className="bg-amber-500"/>{t("overview.waiting")} <b>{count(attention.filter(x=>x.status.health==="amber").length)}</b></button>
+    <button onClick={()=>openActivity("red")}><i className="bg-destructive"/>{t("overview.errors")} <b>{count(attention.filter(x=>x.status.health==="red").length)}</b></button>
+    <button onClick={()=>openActivity()}>{t("overview.projects")} <b>{count(activeCount)}</b></button>
+  </div>;
+  return <>
+      {!activity ? <Suspense fallback={<div className="rd-panel rd-empty" role="status">{t("todayUsage.loading")}</div>}>
+        <TodayUsage>{statusBar}</TodayUsage>
+      </Suspense> : <header className="rd-work-head">
+        <h2>{t("overview.current")} <small>{count(visible.length)}</small></h2>
+        {health&&<button onClick={()=>openActivity()}>{t(health==="blue"?"wb.blue":health==="amber"?"overview.waiting":"overview.errors")} ×</button>}
+        <select className="rd-field" aria-label={t("analysis.project")} value={project} onChange={e=>setProject(e.target.value)}>
+          <option value="">{t("overview.allProjects")}</option>
+          {project&&!projects.has(project)&&<option value={project}>{project}</option>}
+          {Array.from(projects,([id,name])=><option key={id} value={id} title={id}>{name}</option>)}
+        </select>
+        <select className="rd-field" aria-label={t("analysis.agent")} value={agentId} onChange={e=>setAgent(e.target.value)}>
+          <option value="">{t("overview.allAgents")}</option>
+          {agentId&&!agents.has(agentId)&&<option value={agentId}>{agentNames[agentId]??agentId}</option>}
+          {Array.from(agents,([id,name])=><option key={id} value={id}>{name}</option>)}
+        </select>
+      </header>}
+      <section className={"rd-panel rd-inbox"+(activity?" rd-tasks":"")} aria-label={t(activity?"overview.current":"wb.attention")}>
+        {!activity&&(!!attention.length||monitor.isError||monitor.isPending)&&<header className="rd-overview-heading">
+          <span className="rd-overview-icon"><Inbox size={18} aria-hidden /></span>
+          <div><h2 id="rd-inbox-title">{t("wb.attention")}</h2><p>{t("overview.inboxDescription")}</p></div>
+          {snapshot && <b className="rd-overview-count">{visible.length}</b>}
+        </header>}
+        {monitor.isError && <p className="rd-overview-error" role="alert">{t("overview.statusUnavailable")}</p>}
+        {monitor.isPending ? <div className="rd-empty" role="status">{t("loading")}</div> :
+          visible.length > 0 ? <ul className="rd-inbox-list">{visible.slice(0,expanded?undefined:limit).map(({ key, agent, project, session, status }) => {
+            const logo = getAgentLogo(agent.agentId);
+            const projectName = project.name === "__unattributed__" ? t("widgetUnattributedProject") : project.name;
+            const canChat = session && !session.sessionId.startsWith("cli-session-");
+            const canOpen = session && (session.action === "openThread" || session.action === "terminal");
+            const target = { agentId: agent.agentId, projectId: project.projectId, sessionId: session?.sessionId };
+            const title = aliases.get(key) || session?.title || projectName;
+            const description = [agent.name, title!==projectName ? projectName : undefined, !activity && session?.lastActivityAt ? new Date(session.lastActivityAt).toLocaleString() : undefined].filter(Boolean).join(" · ");
+            const primary = scope?.agentId === target.agentId && scope.projectId === target.projectId &&
+              (!scope.sessionId || scope.sessionId === target.sessionId);
+            async function open() {
+              if (canChat) return onChat(session);
+              if (!canOpen) return navigate({ page: "logs", scope: target });
+              setOpening(key);
+              try {
+                if (!(await v2Api.openSession(session))) navigate({ page: "logs", scope: target });
+              } catch {
+                toast.error(t("wb.openFailed"));
+              } finally { setOpening(undefined); }
+            }
+            return <li key={key}>
+              <button className="rd-inbox-row" data-highlight={primary || undefined} disabled={opening === key}
+                title={[title, project.path || projectName, new Date(status.lastActivityAt).toLocaleString()].join("\n")} onClick={() => void open()}>
+                <span className="rd-inbox-agent">{logo ? <img src={logo} className="rd-project-logo" alt="" /> :
+                  <Activity size={16} aria-hidden />}</span>
+                <span className="rd-inbox-name"><strong>{title}</strong><small>{description}</small></span>
+                <span className={"rd-badge rd-" + status.health}>{t("widgetPhase." + status.phase, { defaultValue: status.phase })}</span>
+                {activity&&<time dateTime={status.lastActivityAt} title={new Date(status.lastActivityAt).toLocaleString()}>{age(status.activityAgeSeconds)}</time>}
+                <ArrowUpRight size={15} aria-hidden />
+              </button>
+            </li>;
+          })}</ul> : !monitor.isError && <div className="rd-empty rd-inbox-empty">
+            <CircleCheck size={17} aria-hidden />
+            <strong id="rd-empty-status">{t(activity?(health||project||agentId?"deck.none":"overview.idle"):"overview.clear")}</strong>
+          </div>}
+        {visible.length>limit&&<button className="rd-overview-link" onClick={()=>setExpanded(!expanded)}>{t(expanded?"overview.less":"overview.all")}</button>}
+      </section>
+      {activity&&<section className="rd-history">
+        <header className="rd-work-head">
+          <h2>{t("overview.completed")}</h2>
+          {past.length>10&&<button onClick={()=>setShowHistory(!showHistory)}>{t(showHistory?"overview.less":"overview.all")}</button>}
+        </header>
+        {history.isError&&<p role="alert" className="rd-overview-error">{t("overview.historyError")}</p>}
+        {history.isPending?<p role="status">{t("loading")}</p>:!past.length&&!history.isError?<p>{t("overview.noCompleted")}</p>:
+          past.slice(0,showHistory?undefined:10).map((s,index)=>{
+            const at=new Date(s.lastActivityAt);
+            const group=activityDay(at,now);
+            const first=!index||activityDay(new Date(past[index-1].lastActivityAt),now)!==group;
+            const key=targetKey(s);
+            const title=labels.get(key)||s.title||s.projectName||t("analysis.session");
+            const agent=agents.get(s.agentId);
+            return <Fragment key={key}>
+              {first&&<h3>{t(group)}</h3>}
+              <button className="rd-history-row" onClick={()=>onChat({agentId:s.agentId,projectId:"trace:"+s.projectId,sessionId:s.sessionId})}
+                title={[title,s.projectName,agent,at.toLocaleString()].join("\n")}>
+                <time dateTime={s.lastActivityAt}>{group==="overview.earlier"?date.format(at):clock.format(at)}</time>
+                <i aria-hidden/><strong className="truncate">{title}</strong>
+                <span className="truncate">{title!==s.projectName?s.projectName:""}</span>
+                <span className="truncate">{agent}</span>
+                <ArrowUpRight size={14} aria-hidden/>
+              </button>
+            </Fragment>
+          })}
+      </section>}
+        {!activity && connections.isSuccess && !connections.isFetching && connections.data.length === 0 && <section className="rd-panel">
+          <header className="rd-overview-heading">
+            <span className="rd-overview-icon"><Cable size={18} aria-hidden /></span>
+            <div><h2>{t("providers")}</h2><p>{t("overview.noConnections")}</p></div>
+          </header>
+          <button className="rd-overview-link" onClick={() => navigate({ page: "providers", createConnection: true })}>
+            {t("v2AddProvider")}<ArrowRight size={14} aria-hidden />
+          </button>
+        </section>}
+  </>;
 }

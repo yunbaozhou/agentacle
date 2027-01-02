@@ -108,6 +108,7 @@ fn register(agent: String, cwd: PathBuf) -> Result<Entry> {
         resolved,
     });
     Ok(Entry {
+        trace_project_id: None,
         target: Target {
             agent_id: agent,
             session_id: id,

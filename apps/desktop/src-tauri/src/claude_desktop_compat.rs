@@ -50,7 +50,7 @@ async fn runtime_models() -> Result<Vec<String>, String> {
         .get_instance(&plan.provider_instance_id)
         .await
         .map_err(|_| "provider")?;
-    if !provider.enabled || provider.agent_id != "claude" {
+    if !provider.enabled || !provider.serves_agent("claude") {
         return Ok(vec![]);
     }
     let models = store

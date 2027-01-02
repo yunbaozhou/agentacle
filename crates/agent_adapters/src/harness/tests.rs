@@ -21,6 +21,7 @@ fn provider() -> ProviderInstance {
     ProviderInstance {
         id: "ac-01".into(),
         agent_id: ID.into(),
+        agent_ids: vec![ID.into()],
         name: "Team".into(),
         base_url: "https://example.invalid/v1".into(),
         protocol_type: ProtocolType::OpenaiCompatible,

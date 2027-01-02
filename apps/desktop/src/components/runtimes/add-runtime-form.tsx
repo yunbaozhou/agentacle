@@ -26,6 +26,7 @@ interface AddRuntimeFormProps {
   runtime?: Runtime | null;
   /** Pre-select a specific provider instance (e.g., when "+" is clicked from a section header). */
   defaultProviderInstanceId?: string;
+  quickName?: string;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -56,6 +57,7 @@ export function AddRuntimeForm({
   agentName,
   runtime,
   defaultProviderInstanceId,
+  quickName,
   onClose,
   onSaved,
 }: AddRuntimeFormProps) {
@@ -69,12 +71,12 @@ export function AddRuntimeForm({
   const roles = useMemo(() => rolesForAgent(agentId), [agentId]);
   const harness = agentId === "deepseek-harness";
 
-  const [name, setName] = useState(runtime?.name ?? "");
+  const [name, setName] = useState(runtime?.name ?? quickName ?? "");
   const [providerInstanceId, setProviderInstanceId] = useState(
     runtime?.providerInstanceId ?? ""
   );
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
-  const [isDefault, setIsDefault] = useState(false);
+  const [isDefault, setIsDefault] = useState(!!quickName && !runtime);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -84,10 +86,10 @@ export function AddRuntimeForm({
       const preferred = defaultProviderInstanceId
         ? instances.find((i) => i.id === defaultProviderInstanceId)
         : undefined;
-      const first = harness ? instances.find(i => i.enabled) : instances[0];
+      const first = instances.find(i => i.enabled);
       setProviderInstanceId(preferred?.id ?? first?.id ?? instances[0].id);
     }
-  }, [instances, providerInstanceId, defaultProviderInstanceId, harness]);
+  }, [instances, providerInstanceId, defaultProviderInstanceId]);
 
   const query = useModelsQuery(providerInstanceId || undefined);
   const models = useMemo(() => (query.data ?? []).filter(
@@ -132,7 +134,7 @@ export function AddRuntimeForm({
     if (harness && !models.some(m => m.modelName === roleModels.default)) {
       errs.roles = t("v2UnavailableModel");
     }
-    if (!instances?.some((i) => i.id === providerInstanceId && (!harness || i.enabled))) {
+    if (!instances?.some((i) => i.id === providerInstanceId && ((isEditing && !harness) || i.enabled))) {
       errs.provider = t("v2NoProviderForRuntime");
     }
     setFieldErrors(errs);
@@ -252,8 +254,8 @@ export function AddRuntimeForm({
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   >
                     {instances?.map((inst) => (
-                      <option key={inst.id} value={inst.id} disabled={harness && !inst.enabled}>
-                        {inst.name}
+                      <option key={inst.id} value={inst.id} disabled={(!isEditing || harness) && !inst.enabled}>
+                        {inst.name}{!inst.enabled && " · " + t("v2Disabled")}
                       </option>
                     ))}
                   </select>
@@ -298,7 +300,7 @@ export function AddRuntimeForm({
             <section className="rounded-lg border bg-card p-4">
               <div className="mb-4 flex items-center justify-between">
                 <h3 className="text-sm font-semibold">
-                  {t("v2RoleMapping")}
+                  {t(roles.length > 1 ? "v2RoleMapping" : "setup.primary")}
                 </h3>
                 <Button
                   type="button"
@@ -317,7 +319,7 @@ export function AddRuntimeForm({
                   <button type="button" className="underline" onClick={() => query.refetch()}>
                     {t("v2ModelsFailed")} · {t("v2GatewayRetry")}
                   </button>
-                ) : t(recommended[roles[0]] ? "v2RecommendHint" : "v2ManualHint")}
+                ) : !recommended[roles[0]] ? t("v2ManualHint") : roles.length > 1 ? t("v2RecommendHint") : null}
               </p>
 
               {fieldErrors.roles && (
@@ -335,14 +337,14 @@ export function AddRuntimeForm({
               </datalist>
               <div className="space-y-2">
                 {roles.map((role) => (
-                  <div key={role} className="grid grid-cols-[88px_1fr] items-center gap-3">
-                    <span className="text-sm font-medium text-muted-foreground">
+                  <div key={role} className={roles.length > 1 ? "grid grid-cols-[88px_1fr] items-center gap-3" : ""}>
+                    {roles.length > 1 && <span className="text-sm font-medium text-muted-foreground">
                       {roleLabel(role)}
-                    </span>
+                    </span>}
                     <Input
                       list="runtime-model-options"
                       value={roleModels[role] ?? ""}
-                      aria-label={roleLabel(role)}
+                      aria-label={roles.length > 1 ? roleLabel(role) : t("setup.primary")}
                       onChange={(e) => {
                         changeModels({ [role]: e.target.value });
                         if (fieldErrors.roles) setFieldErrors({});
@@ -354,8 +356,8 @@ export function AddRuntimeForm({
               </div>
             </section>
 
-            <section className="rounded-lg border bg-card p-4">
-              <h3 className="text-sm font-semibold">{t("v2TaskRouting")}</h3>
+            <details className="rounded-lg border bg-card p-4" open={Object.keys(routeLabels).some(key => !!original?.roleModels?.[key])}>
+              <summary className="cursor-pointer text-sm font-semibold">{t("advancedOptions")} · {t("v2TaskRouting")}</summary>
               <p className="my-3 text-xs leading-5 text-muted-foreground">{t("v2RoutingHint")}</p>
               <div className="space-y-2">
                 {Object.entries(routeLabels).map(([key, label]) => (
@@ -376,7 +378,7 @@ export function AddRuntimeForm({
                   </label>
                 ))}
               </div>
-            </section>
+            </details>
             </>}
           </>
         )}

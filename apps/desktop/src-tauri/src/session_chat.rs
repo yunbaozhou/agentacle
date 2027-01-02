@@ -88,13 +88,74 @@ pub async fn open_chat(app: AppHandle, target: Option<Target>, create: Option<bo
 }
 
 #[tauri::command]
-pub fn chat_target() -> Result<Option<ChatOpen>> {
-    Ok(PENDING.lock().map_err(|_| "unavailable")?.take())
+pub async fn chat_target() -> Result<Option<ChatOpen>> {
+    let mut pending = PENDING.lock().map_err(|_| "unavailable")?.take();
+    if let Some(ChatOpen::Existing(target)) = &mut pending {
+        if let Some(key) = target.project_id.strip_prefix("trace:") {
+            let sessions = tauri::async_runtime::spawn_blocking(session_activity_snapshot)
+                .await
+                .map_err(|_| "unavailable")?;
+            target.project_id = trace_project(target, key, sessions.iter().map(|s| &s.activity))?;
+        }
+    }
+    Ok(pending)
+}
+
+// Only the conversation window resolves an opaque trace key to its local path.
+fn trace_project<'a>(
+    target: &Target,
+    key: &str,
+    sessions: impl Iterator<Item = &'a agentacle_core::AgentSessionActivity>,
+) -> Result<String> {
+    let mut matches = sessions.filter(|s| {
+        s.agent_id == target.agent_id
+            && s.session_id == target.session_id
+            && crate::workbench::project_key(&s.project_path) == key
+    });
+    let project = &matches.next().ok_or("unavailable")?.project_path;
+    if matches.next().is_some() {
+        return Err("unavailable");
+    }
+    Ok(project.to_string_lossy().into_owned())
+}
+
+#[test]
+fn trace_jump_requires_one_matching_agent_project_and_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("a/repo");
+    let key = crate::workbench::project_key(&path);
+    let target = Target {
+        agent_id: "codex".into(),
+        session_id: "thread".into(),
+        project_id: format!("trace:{key}"),
+    };
+    let row = agentacle_core::AgentSessionActivity {
+        agent_id: target.agent_id.clone(),
+        session_id: target.session_id.clone(),
+        project_path: path.clone(),
+        project_name: "repo".into(),
+        state: AgentSessionState::Completed,
+        phase: "completed".into(),
+        last_activity_at: chrono::Utc::now(),
+        hook_generation: 0,
+    };
+    let other = agentacle_core::AgentSessionActivity {
+        project_path: temp.path().join("b/repo"),
+        ..row.clone()
+    };
+    let rows = [&other, &row];
+    assert_eq!(
+        trace_project(&target, &key, rows.into_iter()).unwrap(),
+        path.to_string_lossy()
+    );
+    assert!(trace_project(&target, &key, [&other].into_iter()).is_err());
+    assert!(trace_project(&target, &key, [&row, &row].into_iter()).is_err());
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
+    trace_project_id: Option<String>,
     #[serde(flatten)]
     target: Target,
     title: Option<String>,
@@ -128,6 +189,7 @@ async fn inventory(refresh: bool) -> Result<Vec<Entry>> {
                     };
                 let a = s.activity;
                 Entry {
+                    trace_project_id: Some(crate::workbench::project_key(&a.project_path)),
                     target: Target {
                         agent_id: a.agent_id,
                         project_id: a.project_path.to_string_lossy().into_owned(),
@@ -176,6 +238,7 @@ pub async fn chat_sessions(refresh: bool) -> Result<Vec<Entry>> {
         // reachable, as the terminal itself.
         let cwd = PathBuf::from(&descriptor.cwd);
         entries.push(Entry {
+            trace_project_id: None,
             target: Target {
                 agent_id: descriptor.agent_id,
                 project_id: descriptor.project_path.unwrap_or(descriptor.cwd),
@@ -402,7 +465,7 @@ async fn chat_plans(target: &Target) -> Vec<Plan> {
         let Ok(provider) = store.get_instance(&plan.provider_instance_id).await else {
             continue;
         };
-        if !provider.enabled || provider.agent_id != agent {
+        if !provider.enabled || !provider.serves_agent(agent) {
             continue;
         }
         let models: Vec<_> = store

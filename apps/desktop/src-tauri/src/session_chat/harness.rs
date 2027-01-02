@@ -208,6 +208,7 @@ mod tests {
         let p = store
             .create_instance(NewProviderInstance {
                 agent_id: ID.into(),
+                agent_ids: None,
                 template_id: None,
                 name: "Test".into(),
                 remark: None,
@@ -317,6 +318,7 @@ mod tests {
         let provider = ProviderInstance {
             id: "ac-01".into(),
             agent_id: ID.into(),
+            agent_ids: vec![ID.into()],
             name: "Local".into(),
             base_url: url,
             protocol_type: agentacle_core::ProtocolType::OpenaiCompatible,

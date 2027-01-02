@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSessionAliases } from "@/lib/session-labels";
 import { widgetDestination, widgetTarget, sessionLabel, sessionRows } from "@/lib/workbench";
 import { useTranslation } from "react-i18next";
 import type { i18n as I18nInstance } from "i18next";
@@ -61,6 +62,7 @@ export function MonitorWidgetApp() {
     return () => window.removeEventListener("storage", update);
   }, []);
   const strip = preferences?.mode === "strip";
+  const aliases=useSessionAliases(strip?undefined:snapshot?.sessions);
   const stripHorizontal = useStripOrientation();
   const stripAgents: Array<Pick<MonitorAgentGroup, "agentId" | "name" | "categoryName" | "categoryIconB64" | "health" | "attention">> = snapshot?.agents.length
     ? snapshot.agents
@@ -137,7 +139,7 @@ export function MonitorWidgetApp() {
         ) : (snapshot?.agents.length ?? 0) === 0 ? (
           <WidgetMessage text={t("widgetNoActiveTasks")} />
         ) : (
-          snapshot?.agents.map((agent) => <AgentGroup key={agent.agentId} agent={agent} sessions={snapshot.sessions} original={original} />)
+          snapshot?.agents.map((agent) => <AgentGroup key={agent.agentId} agent={agent} sessions={snapshot.sessions} aliases={aliases} original={original} />)
         )}
       </section>
 
@@ -176,7 +178,8 @@ function useStripOrientation() {
   return horizontal;
 }
 
-function AgentGroup({ agent, sessions, original }: {
+function AgentGroup({ agent, sessions, original, aliases }: {
+  aliases: Map<string,string>;
   original: boolean;
   agent: MonitorAgentGroup;
   sessions?: WorkbenchSession[];
@@ -202,7 +205,7 @@ function AgentGroup({ agent, sessions, original }: {
 
       <div className="widget-agent-projects">
         {rows.length ? (
-          rows.map((row) => <SessionRow key={row.key} row={row} original={original && agent.agentId !== "deepseek-harness"} />)
+          rows.map((row) => <SessionRow alias={aliases.get(row.key)} key={row.key} row={row} original={original && agent.agentId !== "deepseek-harness"} />)
         ) : (
           <div className="widget-agent-empty">{t("widgetNoAgentProjects")}</div>
         )}
@@ -211,7 +214,8 @@ function AgentGroup({ agent, sessions, original }: {
   );
 }
 
-function SessionRow({ row, original }: {
+function SessionRow({ row, original, alias }: {
+  alias?: string;
   original: boolean;
   row: ReturnType<typeof sessionRows>[number];
 }) {
@@ -220,7 +224,7 @@ function SessionRow({ row, original }: {
   const [failed, setFailed] = useState(false);
   const { project, session, status } = row;
   const name = project.name === "__unattributed__" ? t("widgetUnattributedProject") : project.name;
-  const title = session?.title || name;
+  const title = alias || session?.title || name;
   const unavailable = !session || (original && session.action === "unavailable");
   const action = unavailable ? t("wb.noTarget") : original ? t("wb." + session.action) : t("widgetChat");
   async function open() {
@@ -248,8 +252,8 @@ function SessionRow({ row, original }: {
         <span className="min-w-0 flex-1 text-left">
           <strong className="block truncate text-[11px] font-medium text-foreground/85">{title}</strong>
           <span className="flex gap-1 text-[10px] text-muted-foreground">
-            <span className="truncate">{session?.title ? name : project.path || name}</span>
-            {session && <span className="shrink-0 font-mono">{sessionLabel(session.sessionId)}</span>}
+            <span className="truncate">{alias || session?.title ? name : project.path || name}</span>
+            {session && <span className="shrink-0">{new Date(session.lastActivityAt).toLocaleTimeString()}</span>}
           </span>
         </span>
         <span className={cn("max-w-[66px] truncate text-right text-[9px]", phaseTextClass(status.health))}>

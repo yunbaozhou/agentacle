@@ -1,14 +1,14 @@
 import { useState,useEffect,useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
-import { pages } from "./sidebar";
+import { navigation, type NavigationId } from "./sidebar";
 import "./workspace.css";
 import { Sidebar } from "@/components/layout/sidebar";
 import type { PageId } from "@/types";
 
 interface AppShellProps {
   activePage: PageId;
-  onNavigate: (page: PageId) => void;
+  onNavigate: (page: NavigationId) => void;
   children: React.ReactNode;
 }
 
@@ -22,8 +22,8 @@ export function AppShell({ activePage, onNavigate, children }: AppShellProps) {
    const shortcut=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();openSearch()}};
    window.addEventListener("keydown",shortcut);return()=>window.removeEventListener("keydown",shortcut);
  },[]);
- const options=pages.filter(p=>(t(p.label)+" "+p.id).toLowerCase().includes(term.toLowerCase().trim()));
- function go(p:PageId){search.current?.close();onNavigate(p)}
+ const options=navigation.flatMap(group=>group.items).filter(p=>(t(p.label)+" "+p.id).toLowerCase().includes(term.toLowerCase().trim()));
+ function go(p:NavigationId){search.current?.close();onNavigate(p)}
  return <div className="rd-app flex h-screen overflow-hidden">
    <Sidebar activePage={activePage} onNavigate={onNavigate} openSearch={openSearch}/>
    <div className="flex min-w-0 flex-1 flex-col">

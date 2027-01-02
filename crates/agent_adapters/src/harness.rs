@@ -119,7 +119,7 @@ fn profile(provider: &ProviderInstance, models: &[Model], reference: &str) -> Re
         }
     };
     let mut ids = HashSet::new();
-    if provider.agent_id != ID
+    if !provider.serves_agent(ID)
         || !provider.enabled
         || provider.name.trim().is_empty()
         || provider.auth_type != "api-key"

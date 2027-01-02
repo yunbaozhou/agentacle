@@ -24,24 +24,22 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { acceptFiles, attachmentError, attachmentName, imageLimit, imageSrc, maxFiles, readAttachment } from "@/lib/chat-attachments";
 import { useMonitorSnapshotQuery } from "@/lib/query/v2-hooks";
 import { useTheme } from "@/hooks/use-theme";
+import { loadSessions, readKeys, removedKey, traceLabelsKey } from "./session-inventory";
+import { fingerprint, labelsKey } from "@/lib/session-labels";
 import { openFromWidget, sessionLabel } from "@/lib/workbench";
 import { v2Api, type ChatAttachment, type ChatMessage, type ChatProgress, type ChatSession, type ChatTarget, type WorkbenchSession } from "@/lib/v2-api";
 import { SessionTrace } from "../logs/session-trace";
 import type { TraceSession } from "@/lib/session-trace";
 import "./session-chat.css";
 
-const names: Record<string, string> = {
-  codex: "Codex", claude: "Claude Code", workbuddy: "WorkBuddy", deepseek: "DeepSeek", codebuddy: "CodeBuddy",
-  gemini: "Gemini CLI", "deepseek-harness": "DeepSeek Harness",
-};
-const keyOf = (s: ChatTarget) => JSON.stringify([s.agentId, s.projectId, s.sessionId]);
+import { agentNames as names, targetKey as keyOf } from "./work-activity";
 // WorkBuddy may normalize the selected path when indexing a new session.
 const creationKey = (s: ChatTarget) => s.agentId === "workbuddy" ? "workbuddy:" + s.sessionId : keyOf(s);
 const historyKey = (key: string) => ["chat-history", key];
-const removedKey = "agentacle-chat-removed";
+
 
 const projectsKey = "agentacle-chat-projects";
-const labelsKey = "agentacle-chat-labels";
+
 function ModelPicker({ plans, runtimeId, modelId, workbuddy, harness, disabled, choose, configure }: {
   plans: ChatPlan[];
   runtimeId?: string;
@@ -157,39 +155,6 @@ function automaticFolder(s: ChatSession) {
   if (temporaryChat(s)) return true;
   return s.agentId === "workbuddy" && /^\d{4}[-_]\d{2}[-_]\d{2}(?:[-_ T]\d{2}[-_:]\d{2}[-_:]\d{2})?$/.test(s.projectName);
 }
-function readKeys(key: string): Set<string> {
-  try {
-    const keys = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return new Set(Array.isArray(keys) ? keys : []);
-  } catch { return new Set(); }
-}
-
-// Persist only opaque fingerprints, never titles, project paths or conversation IDs.
-async function fingerprint(key: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  return btoa(String.fromCharCode(...new Uint8Array(digest)));
-}
-
-async function loadSessions(refresh = false) {
-  const sessions = uniqueSessions(await v2Api.chatSessions(refresh));
-  const folders = new Map<string, Promise<string>>();
-  return Promise.all(sessions.map(async s => {
-    if (!folders.has(s.projectId)) folders.set(s.projectId, fingerprint(s.projectId));
-    return { ...s, fingerprint: await fingerprint(keyOf(s)), folder: await folders.get(s.projectId)! };
-  }));
-}
-
-function uniqueSessions(rows: ChatSession[]) {
-  // Discovery lists newest first. Duplicate React keys can leave stale rows after filtering.
-  const seen = new Set<string>();
-  return rows.filter(row => {
-    const key = keyOf(row);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 function Logo({ id }: { id: string }) {
   const logo = getAgentLogo(id);
   return logo ? <img src={logo} alt="" className="rd-project-logo" /> :
@@ -556,6 +521,20 @@ export function SessionChat() {
     // Terminals come and go without this window doing anything.
     refetchInterval: 5000,
   });
+  useEffect(() => {
+    if (!sessions.data) return;
+    let cancelled = false;
+    const labeled = sessions.data.filter(s => s.traceProjectId && (removed.has(s.fingerprint) || labels[s.fingerprint]?.alias));
+    void Promise.all(labeled.map(async s => {
+      const token = await fingerprint(keyOf({ ...s, projectId: s.traceProjectId! }));
+      return [token, s.fingerprint];
+    })).then(entries => {
+      if (cancelled) return;
+      const value = JSON.stringify(Object.fromEntries(entries));
+      if (localStorage.getItem(traceLabelsKey) !== value) localStorage.setItem(traceLabelsKey, value);
+    }).catch(() => { /* Workbench falls back to native metadata. */ });
+    return () => { cancelled = true; };
+  }, [sessions.data,removed,labels]);
   // Discovery can see the first transcript before the CLI finishes (even on error).
   const creatingIds = new Map<string, string>();
   for (const [source, thread] of Object.entries(threads)) {
@@ -700,7 +679,7 @@ export function SessionChat() {
     enabled: !!row && !missingDesktop && !state.run, retry: false,
     refetchInterval: query => !state.fresh && (state.deferred || state.awaitingSince) ? 1000 :
       query.state.data?.codexQuestion && !state.fresh ? 1800 :
-      !state.fresh && (external?.health === "blue" ||
+      !state.fresh && (external?.health === "blue" || external?.health === "amber" ||
       ["busy", "codexLocked", "workbuddyOpen"].includes(query.state.data?.reason ?? "") ||
       state.queued?.length || state.sent?.length) ? 5000 : false,
     refetchOnWindowFocus: true,
@@ -725,6 +704,7 @@ export function SessionChat() {
   const liveLink = !!view?.live && !state.fresh;
   const questions = !state.run && !state.fresh && !liveLink && !history.isError && row?.agentId === "codex"
     ? view?.codexQuestions : undefined;
+  const externalRequest = decision && !questions?.length ? decision : undefined;
   useEffect(() => {
     if (!view || !state.queued?.length || state.run || state.fresh) return;
     const remaining = state.queued.filter(q =>
@@ -903,7 +883,7 @@ export function SessionChat() {
       ? target : undefined;
   }
   const currentTarget = sessionTarget(key, !!decision || workbuddy);
-  const decisionTarget = decision && !history.isPending && !liveLink && canReturn ? external : undefined;
+  const decisionTarget = decision && !liveLink && canReturn ? external : undefined;
   const originalTarget = currentTarget ?? decisionTarget ?? (row && (workbuddy || loginFallback) && !history.isError
     ? { ...row, action: "openThread" as const } : undefined);
   function openTarget(target: ChatTarget & Pick<WorkbenchSession, "action">) {
@@ -1389,6 +1369,11 @@ export function SessionChat() {
                 {sectionHeader(group)}
                 {isExpanded(group.id) && <SessionRows rows={group.rows} active={key} key={query}>{({ s, id, signal, phase, prompt }) => {
                   const label = t(phase === "queued" ? "chat.queued" : phase === "failed" ? "chat.errorLabel" : "widgetPhase." + phase, {defaultValue: phase});
+                  const badge = phase === "waiting_for_permission" ? t("chat.approvalBadge") :
+                    phase === "waiting_for_input" ? t("chat.inputBadge") :
+                    phase === "queued" ? t("chat.queuedBadge") :
+                    signal === "red" ? t("chat.errorLabel") :
+                    signal === "blue" ? label : undefined;
                   const busy = !!(prompt || threads[id]?.run || threads[id]?.deferred || threads[id]?.sending || threads[id]?.reading);
                   const canTrace = !threads[id]?.fresh && !s.terminal && !(id === key && view?.terminal);
                   const target = id === key ? currentTarget : sessionTarget(id, !!prompt);
@@ -1413,7 +1398,8 @@ export function SessionChat() {
                         <span className="sc-light" key={phase} role="img" aria-label={label} title={label}/>
                       </span>
                       <strong>{s.claudeDesktop && <span className="sc-desktop">Desktop</span>}{title}</strong>
-                      {projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
+                      {badge ? <span className="sc-status-badge">{badge}</span> :
+                        projectName && projectName !== title && <span className="sc-recent-project" title={s.projectId}>{projectName}</span>}
                     </button>
                     {canOpenMenu && <Popover.Root open={menu === menuKey}
                       onOpenChange={open => setMenu(current => open ? menuKey : current === menuKey ? "" : current)}>
@@ -1473,18 +1459,6 @@ export function SessionChat() {
               <Terminal size={14}/>{t("chat.terminal")}
             </Button>}
           </div>
-          {decision && !questions?.length && !history.isPending && <div className="sc-decision">
-            <div role="status">
-              <strong>{name} · {t("widgetPhase." + decision)}</strong>
-              {t(liveLink ? "chat.decideHere" : "chat.decideOriginal")}
-            </div>
-            {liveLink && !terminalShown && <Button size="sm" variant="outline" onClick={() => patch({ terminal: true })}>
-              <Terminal size={14}/>{t("chat.terminal")}
-            </Button>}
-            {decisionTarget && <Button size="sm" variant="outline" onClick={() => openTarget(decisionTarget)}>
-              <ExternalLink size={14}/>{t("wb." + decisionTarget.action)}
-            </Button>}
-          </div>}
           {!row || !view ? cards?.length ? null : <div className="rd-empty m-auto"><MessagesSquare size={28}/>
             {missingDesktop ? <p className="max-w-sm">{t("chat.desktopMissing")}</p> :
               t(!ready || sessions.isPending || (row && history.isPending) ? "loading" : sessions.isError || selected ? "chat.unavailable" : "chat.empty")}
@@ -1531,8 +1505,21 @@ export function SessionChat() {
             }}><ArrowDown size={14}/>{t("chat.latest")}</button>}
             </div>}
           {/* Keep run requests above the composer even when cached history has expired. */}
-          {row && (!!cards?.length || !!questions?.length) && <div key={key} className="sc-requests sc-column"
+          {row && (!!cards?.length || !!questions?.length || externalRequest) && <div key={key} className="sc-requests sc-column"
             role="region" aria-label={t("chat.decisions")}>
+            {externalRequest && <div className="sc-decision">
+              <div role="status">
+                <strong>{name} · {t(externalRequest === "waiting_for_permission" ? "chat.approvalBadge" : "chat.inputBadge")}</strong>
+                {t(liveLink ? "chat.decideHere" : "chat.decideOriginal")}
+              </div>
+              {liveLink && !terminalShown && <Button size="sm" variant="outline" onClick={() => patch({ terminal: true })}>
+                <Terminal size={14}/>{t("chat.terminal")}
+              </Button>}
+              {decisionTarget && <Button size="sm" variant="outline" onClick={() => openTarget(decisionTarget)}>
+                <ExternalLink size={14}/>{decisionTarget.action === "openThread" ?
+                  t("chat.openOriginal", { name }) : t("wb." + decisionTarget.action)}
+              </Button>}
+            </div>}
             {state.run && cards?.map(card => <SessionDecision key={card.id} card={card} run={state.run!} agent={name}/>)}
             {!!questions?.length && <CodexQuestions key={questions.map(q => q.id).join(".")}
               questions={questions} target={row} refresh={() => void history.refetch()}

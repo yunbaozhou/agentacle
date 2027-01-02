@@ -63,17 +63,24 @@ fn snapshot(base: &Path, source: Option<&str>) -> Result<String, String> {
     tx.execute_batch(COPY).map_err(|e| e.to_string())?;
     if source.is_some() {
         // Never bind a stored credential to a new address during restore.
-        let invalid: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM saved.provider_instances s
+        let invalid: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM saved.provider_instances s
              WHERE NOT EXISTS(SELECT 1 FROM main.provider_instances p
              WHERE p.id=s.id AND p.base_url=s.base_url AND p.key_ref=s.key_ref
              AND p.headers_ref IS s.headers_ref AND p.agent_id=s.agent_id))
              OR EXISTS(SELECT 1 FROM saved.runtimes r
-             WHERE NOT EXISTS(SELECT 1 FROM saved.provider_instances p WHERE p.id=r.provider_instance_id AND p.agent_id=r.agent_id))
+             WHERE NOT EXISTS(SELECT 1 FROM saved.provider_instances s
+                 JOIN main.provider_instances p ON p.id=s.id
+                 WHERE p.id=r.provider_instance_id AND (
+                   (p.agent_ids_json IS NULL AND p.agent_id=r.agent_id)
+                   OR EXISTS(SELECT 1 FROM json_each(p.agent_ids_json) WHERE value=r.agent_id))))
              OR EXISTS(SELECT 1 FROM saved.project_plans a WHERE NOT EXISTS(
               SELECT 1 FROM saved.runtimes r WHERE r.id=a.runtime_id AND r.agent_id=a.agent_id))",
-            [], |r| r.get(0)
-        ).map_err(|e| e.to_string())?;
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
         if invalid {
             return Err("Snapshot connections or runtime references no longer match".into());
         }
@@ -137,13 +144,13 @@ mod tests {
         let db = Connection::open(tmp.path().join("agentacle_v2.sqlite3")).unwrap();
         db.execute_batch(
             "
-            CREATE TABLE provider_instances(id,agent_id,base_url,key_ref,headers_ref);
+            CREATE TABLE provider_instances(id,agent_id,base_url,key_ref,headers_ref,agent_ids_json);
             CREATE TABLE models(id);
             ALTER TABLE models ADD COLUMN provider_instance_id;
             CREATE TABLE runtimes(id PRIMARY KEY,provider_instance_id,agent_id);
             CREATE TABLE project_plans(runtime_id,agent_id);
             CREATE TABLE request_logs(id);
-            INSERT INTO provider_instances VALUES(1,2,'localhost','ref',null);
+            INSERT INTO provider_instances VALUES(1,2,'localhost','ref',null,null);
             INSERT INTO runtimes VALUES(1,1,2);
         ",
         )

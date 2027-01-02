@@ -179,7 +179,7 @@ impl RuntimeResolver for StoreRuntimeResolver {
         let id = uuid::Uuid::parse_str(id).ok()?.to_string();
         let store = cached_open_store().ok()?;
         let provider = store.get_instance(&id).await.ok()?;
-        if provider.agent_id != "workbuddy"
+        if !provider.serves_agent("workbuddy")
             || !provider.enabled
             || provider.protocol_type != ProtocolType::OpenaiCompatible
         {
@@ -259,7 +259,7 @@ impl RuntimeResolver for StoreRuntimeResolver {
             .ok()?;
 
         // Block requests when the provider is disabled.
-        if !instance.enabled || instance.agent_id != agent_id {
+        if !instance.enabled || !instance.serves_agent(agent_id) {
             return None;
         }
         if let Some(c) = &choice {
@@ -566,7 +566,11 @@ impl StoreLogSink {
             activity_id: Some(activity_id),
             activity_type: Some(activity_type),
             activity_name: Some(activity_name),
-            correlation_id: None,
+            // A launcher can serve several native threads over its lifetime.
+            correlation_id: outcome
+                .agent_session_id
+                .as_ref()
+                .map(|id| format!("thread:{id}")),
             agent_id: Some(agent_id.to_string()),
             agent_name: Some(agent_name.to_string()),
             runtime_id: route

@@ -25,7 +25,7 @@ else change({...scope,[key]:next})
 return <>
 {field("agentId",t("deck.allAgents"),agents.data??[])}
 {field("projectId",t("deck.projects"),Array.from(projectNames,([id,name])=>({id,name:name||id})))}
-{field("providerInstanceId",t("deck.connections"),(connections.data??[]).filter(i=>!scope.agentId||scope.agentId===i.agentId))}
+{field("providerInstanceId",t("deck.connections"),(connections.data??[]).filter(i=>!scope.agentId||i.agentIds.includes(scope.agentId)))}
 {(scope.agentId||scope.runtimeId)&&field("runtimeId",t("deck.plans"),(plans.data??[]).filter(p=>!scope.providerInstanceId||scope.providerInstanceId===p.providerInstanceId))}
 <details className="rd-advanced">
 <summary className="cursor-pointer py-2 text-primary">{scope.sessionId?t("wb.sessionId")+" · "+scope.sessionId:t("deck.advanced")}</summary>

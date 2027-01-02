@@ -1,6 +1,7 @@
 import type { RequestLog } from "./v2-api";
 
 export interface TraceSession {
+  completed?: boolean;
   agentId: string;
   projectId: string;
   projectName?: string;

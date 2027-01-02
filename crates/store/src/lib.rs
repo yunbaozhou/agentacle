@@ -49,7 +49,7 @@ impl RequestScope {
 }
 
 /// Schema version this build reads and writes (see `migrate`).
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// The database file is shared by the desktop app and every running `agt`
 /// session, all writing request logs at once.
@@ -171,7 +171,26 @@ impl<S: SecretStore + Clone + 'static> SqliteStore<S> {
                     )
                     .map_err(storage_err)?;
             }
-            // Later schema changes go here as `if version < N { … }` steps.
+            if version < 4 {
+                // NULL preserves the original singleton assignment without
+                // rewriting IDs, model rows, or credential references.
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &connection,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(storage_err)?;
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('provider_instances') WHERE name='agent_ids_json')",
+                    [], |row| row.get(0),
+                ).map_err(storage_err)?;
+                if !exists {
+                    tx.execute_batch(
+                        "ALTER TABLE provider_instances ADD COLUMN agent_ids_json TEXT;",
+                    )
+                    .map_err(storage_err)?;
+                }
+                tx.commit().map_err(storage_err)?;
+            }
             connection
                 .pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(storage_err)?;
@@ -1201,7 +1220,8 @@ impl<S: SecretStore + Clone + 'static> SqliteStore<S> {
         let connection = self.connection.lock().map_err(lock_err)?;
         let sql = format!(
             "{} WHERE agent_id = ?1 AND
-             (conversation_id = ?2 OR (conversation_id IS NULL AND session_id = ?2))
+             (CASE WHEN correlation_id GLOB 'thread:*' THEN correlation_id = 'thread:' || ?2
+              ELSE conversation_id = ?2 OR (conversation_id IS NULL AND session_id = ?2) END)
              ORDER BY created_at DESC, id DESC",
             Self::REQUEST_COLUMNS
         );
@@ -2074,6 +2094,10 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
     }
 
     async fn create_instance(&self, input: NewProviderInstance) -> Result<ProviderInstance> {
+        let agent_ids_json = {
+            let connection = self.connection.lock().map_err(lock_err)?;
+            provider_agents_json(&connection, input.agent_ids.as_deref(), input.protocol_type)?
+        };
         let id = Uuid::new_v4().to_string();
         let key_ref = format!("instance:{id}:api_key");
         if let Some(api_key) = input.api_key.as_deref() {
@@ -2096,8 +2120,8 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
                 .execute(
                     "INSERT INTO provider_instances
                        (id, agent_id, template_id, name, remark, base_url, protocol_type,
-                        auth_type, auth_header, key_ref, headers_ref, responses_api, enabled, created_at, updated_at)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13)",
+                        auth_type, auth_header, key_ref, headers_ref, responses_api, enabled, created_at, updated_at, agent_ids_json)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,?14)",
                     params![
                         &id,
                         &input.agent_id,
@@ -2112,6 +2136,7 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
                         &headers_ref,
                         &responses_api_str,
                         now.to_rfc3339(),
+                        agent_ids_json,
                     ],
                 )
                 .map_err(storage_err)?;
@@ -2121,6 +2146,24 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
 
     async fn update_instance(&self, input: UpdateProviderInstance) -> Result<ProviderInstance> {
         let existing = self.get_instance(&input.id).await?;
+        if input.agent_ids.is_none()
+            && existing.serves_agent("workbuddy")
+            && input.protocol_type != existing.protocol_type
+            && input.protocol_type != ProtocolType::OpenaiCompatible
+        {
+            return Err(AgentacleError::Validation(
+                "WorkBuddy requires an OpenAI-compatible provider".into(),
+            ));
+        }
+        let agent_ids_json = {
+            let connection = self.connection.lock().map_err(lock_err)?;
+            let json =
+                provider_agents_json(&connection, input.agent_ids.as_deref(), input.protocol_type)?;
+            if let Some(json) = &json {
+                check_provider_assignments(&connection, &input.id, json)?;
+            }
+            json
+        };
         if let Some(api_key) = input.api_key.as_deref() {
             if !api_key.is_empty() {
                 self.secret_store
@@ -2151,48 +2194,55 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
         let now = Utc::now().to_rfc3339();
         {
             let connection = self.connection.lock().map_err(lock_err)?;
-            connection
-                .execute(
-                    "UPDATE provider_instances SET
+            let tx = rusqlite::Transaction::new_unchecked(
+                &connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(storage_err)?;
+            if let Some(json) = &agent_ids_json {
+                check_provider_assignments(&tx, &input.id, json)?;
+            }
+            tx.execute(
+                "UPDATE provider_instances SET
                        name = ?2, remark = ?3, base_url = ?4, protocol_type = ?5,
-                       auth_type = ?6, auth_header = ?7, updated_at = ?8
+                       auth_type = ?6, auth_header = ?7, updated_at = ?8,
+                       agent_ids_json = COALESCE(?9, agent_ids_json)
                      WHERE id = ?1",
-                    params![
-                        &input.id,
-                        &input.name,
-                        &input.remark,
-                        &input.base_url,
-                        input.protocol_type.as_str(),
-                        &input.auth_type,
-                        &input.auth_header,
-                        &now,
-                    ],
+                params![
+                    &input.id,
+                    &input.name,
+                    &input.remark,
+                    &input.base_url,
+                    input.protocol_type.as_str(),
+                    &input.auth_type,
+                    &input.auth_header,
+                    &now,
+                    &agent_ids_json,
+                ],
+            )
+            .map_err(storage_err)?;
+            if let Some(enabled) = input.enabled {
+                tx.execute(
+                    "UPDATE provider_instances SET enabled = ?2 WHERE id = ?1",
+                    params![&input.id, enabled],
                 )
                 .map_err(storage_err)?;
-            if let Some(enabled) = input.enabled {
-                connection
-                    .execute(
-                        "UPDATE provider_instances SET enabled = ?2 WHERE id = ?1",
-                        params![&input.id, enabled],
-                    )
-                    .map_err(storage_err)?;
             }
             if let Some(ref headers_ref) = headers_ref_to_persist {
-                connection
-                    .execute(
-                        "UPDATE provider_instances SET headers_ref = ?2 WHERE id = ?1",
-                        params![&input.id, headers_ref],
-                    )
-                    .map_err(storage_err)?;
+                tx.execute(
+                    "UPDATE provider_instances SET headers_ref = ?2 WHERE id = ?1",
+                    params![&input.id, headers_ref],
+                )
+                .map_err(storage_err)?;
             }
             if let Some(responses_api) = input.responses_api {
-                connection
-                    .execute(
-                        "UPDATE provider_instances SET responses_api = ?2 WHERE id = ?1",
-                        params![&input.id, responses_api.as_str()],
-                    )
-                    .map_err(storage_err)?;
+                tx.execute(
+                    "UPDATE provider_instances SET responses_api = ?2 WHERE id = ?1",
+                    params![&input.id, responses_api.as_str()],
+                )
+                .map_err(storage_err)?;
             }
+            tx.commit().map_err(storage_err)?;
         }
         self.get_instance(&input.id).await
     }
@@ -2242,8 +2292,11 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
         let mut stmt = connection
             .prepare(
                 "SELECT id, agent_id, template_id, name, remark, base_url, protocol_type,
-                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api
-                 FROM provider_instances WHERE agent_id = ?1 ORDER BY created_at",
+                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api, agent_ids_json
+                 FROM provider_instances
+                 WHERE (agent_ids_json IS NULL AND agent_id = ?1)
+                    OR EXISTS (SELECT 1 FROM json_each(agent_ids_json) WHERE value = ?1)
+                 ORDER BY created_at",
             )
             .map_err(storage_err)?;
         let rows = stmt
@@ -2260,7 +2313,7 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
         let mut stmt = connection
             .prepare(
                 "SELECT id, agent_id, template_id, name, remark, base_url, protocol_type,
-                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api
+                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api, agent_ids_json
                  FROM provider_instances ORDER BY created_at",
             )
             .map_err(storage_err)?;
@@ -2274,7 +2327,7 @@ impl<S: SecretStore + Clone + 'static> ProviderStore for SqliteStore<S> {
         connection
             .query_row(
                 "SELECT id, agent_id, template_id, name, remark, base_url, protocol_type,
-                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api
+                        auth_type, auth_header, key_ref, headers_ref, enabled, created_at, updated_at, responses_api, agent_ids_json
                  FROM provider_instances WHERE id = ?1",
                 params![id],
                 row_to_instance,
@@ -2523,32 +2576,37 @@ impl<S: SecretStore + Clone + 'static> RuntimeStore for SqliteStore<S> {
         let now = Utc::now().to_rfc3339();
         {
             let connection = self.connection.lock().map_err(lock_err)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(storage_err)?;
+            check_runtime_assignment(&tx, &input.provider_instance_id, &input.agent_id)?;
             if input.is_default {
-                connection
-                    .execute(
-                        "UPDATE runtimes SET is_default = 0, updated_at = ?2 WHERE agent_id = ?1",
-                        params![&input.agent_id, &now],
-                    )
-                    .map_err(storage_err)?;
+                tx.execute(
+                    "UPDATE runtimes SET is_default = 0, updated_at = ?2 WHERE agent_id = ?1",
+                    params![&input.agent_id, &now],
+                )
+                .map_err(storage_err)?;
             }
-            connection
-                .execute(
-                    "INSERT INTO runtimes
+            tx.execute(
+                "INSERT INTO runtimes
                        (id, agent_id, name, provider_instance_id, model_id, role_models_json,
                         is_default, enabled, created_at, updated_at)
                      VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8)",
-                    params![
-                        &id,
-                        &input.agent_id,
-                        &input.name,
-                        &input.provider_instance_id,
-                        &input.model_id,
-                        role_models_to_json(&input.role_models),
-                        input.is_default as i64,
-                        &now,
-                    ],
-                )
-                .map_err(storage_err)?;
+                params![
+                    &id,
+                    &input.agent_id,
+                    &input.name,
+                    &input.provider_instance_id,
+                    &input.model_id,
+                    role_models_to_json(&input.role_models),
+                    input.is_default as i64,
+                    &now,
+                ],
+            )
+            .map_err(storage_err)?;
+            tx.commit().map_err(storage_err)?;
         }
         self.get_runtime(&id).await
     }
@@ -2557,7 +2615,20 @@ impl<S: SecretStore + Clone + 'static> RuntimeStore for SqliteStore<S> {
         let now = Utc::now().to_rfc3339();
         {
             let connection = self.connection.lock().map_err(lock_err)?;
-            let changed = connection
+            let tx = rusqlite::Transaction::new_unchecked(
+                &connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(storage_err)?;
+            let agent: String = tx
+                .query_row(
+                    "SELECT agent_id FROM runtimes WHERE id=?1",
+                    [&input.id],
+                    |row| row.get(0),
+                )
+                .map_err(|err| not_found_or(err, "runtime", &input.id))?;
+            check_runtime_assignment(&tx, &input.provider_instance_id, &agent)?;
+            let changed = tx
                 .execute(
                     "UPDATE runtimes SET
                        name = ?2, provider_instance_id = ?3, model_id = ?4,
@@ -2576,6 +2647,7 @@ impl<S: SecretStore + Clone + 'static> RuntimeStore for SqliteStore<S> {
             if changed == 0 {
                 return Err(AgentacleError::NotFound(format!("runtime {}", input.id)));
             }
+            tx.commit().map_err(storage_err)?;
         }
         self.get_runtime(&input.id).await
     }
@@ -2681,11 +2753,88 @@ fn row_to_template(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProviderTemplate
     })
 }
 
+fn provider_agents_json(
+    connection: &Connection,
+    agents: Option<&[String]>,
+    protocol: ProtocolType,
+) -> Result<Option<String>> {
+    let Some(agents) = agents else {
+        return Ok(None);
+    };
+    let mut ids = agents.to_vec();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() || ids.len() > 32 {
+        return Err(AgentacleError::Validation(
+            "Choose at least one supported agent".into(),
+        ));
+    }
+    for id in &ids {
+        let known: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1 AND enabled=1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(storage_err)?;
+        if !known || (id == "workbuddy" && protocol != ProtocolType::OpenaiCompatible) {
+            return Err(AgentacleError::Validation(
+                "Provider protocol or agent is unavailable".into(),
+            ));
+        }
+    }
+    serde_json::to_string(&ids).map(Some).map_err(json_err)
+}
+
+fn check_provider_assignments(
+    connection: &Connection,
+    provider: &str,
+    agents_json: &str,
+) -> Result<()> {
+    let referenced: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runtimes WHERE provider_instance_id=?1
+         AND agent_id NOT IN (SELECT value FROM json_each(?2)))",
+            params![provider, agents_json],
+            |row| row.get(0),
+        )
+        .map_err(storage_err)?;
+    if referenced {
+        return Err(AgentacleError::Validation("providerAgentInUse".into()));
+    }
+    Ok(())
+}
+
+fn check_runtime_assignment(connection: &Connection, provider: &str, agent: &str) -> Result<()> {
+    let allowed: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM provider_instances WHERE id=?1 AND (
+          (agent_ids_json IS NULL AND agent_id=?2)
+          OR EXISTS(SELECT 1 FROM json_each(agent_ids_json) WHERE value=?2)))",
+            params![provider, agent],
+            |row| row.get(0),
+        )
+        .map_err(storage_err)?;
+    if !allowed {
+        return Err(AgentacleError::Validation(
+            "Provider is not assigned to this agent".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn row_to_instance(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProviderInstance> {
     let responses_api_str: Option<String> = row.get(14)?;
+    let agent_id: String = row.get(1)?;
+    let raw: Option<String> = row.get(15)?;
+    let agent_ids = raw.map_or_else(
+        || vec![agent_id.clone()],
+        |json| serde_json::from_str(&json).unwrap_or_default(),
+    );
     Ok(ProviderInstance {
         id: row.get(0)?,
-        agent_id: row.get(1)?,
+        agent_id,
+        agent_ids,
         template_id: row.get(2)?,
         name: row.get(3)?,
         remark: row.get(4)?,
@@ -3125,6 +3274,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: Some("claude-bailian".into()),
                 name: "我的百炼账号".into(),
                 remark: None,
@@ -3148,12 +3298,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn legacy_provider_can_be_shared_without_copying_keys_or_models() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("agentacle.sqlite3");
+        let secrets = MemorySecretStore::default();
+        let store = SqliteStore::open(&path, secrets.clone()).unwrap();
+        let claude = claude_agent();
+        store.upsert_agent(&claude).unwrap();
+        for id in ["codex", "gemini"] {
+            let mut agent = claude_agent();
+            agent.id = id.into();
+            agent.name = id.into();
+            store.upsert_agent(&agent).unwrap();
+        }
+        let original = store
+            .create_instance(NewProviderInstance {
+                agent_id: "claude".into(),
+                agent_ids: None,
+                template_id: None,
+                name: "Shared".into(),
+                remark: None,
+                base_url: "https://example.invalid/v1".into(),
+                protocol_type: ProtocolType::OpenaiCompatible,
+                auth_type: "api-key".into(),
+                auth_header: "Authorization".into(),
+                api_key: Some("synthetic-test-key".into()),
+                extra_headers: None,
+                responses_api: None,
+            })
+            .await
+            .unwrap();
+        let model = store
+            .add_model(NewModel {
+                provider_instance_id: original.id.clone(),
+                display_name: "Model".into(),
+                model_name: "model".into(),
+                capability_tags: Default::default(),
+                context_window: None,
+                support_stream: true,
+                support_tool: true,
+                support_vision: false,
+            })
+            .await
+            .unwrap();
+        let old_plan = store
+            .create_runtime(NewRuntime {
+                agent_id: "claude".into(),
+                name: "Existing plan".into(),
+                provider_instance_id: original.id.clone(),
+                model_id: Some(model.id.clone()),
+                role_models: Default::default(),
+                is_default: true,
+            })
+            .await
+            .unwrap();
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE provider_instances DROP COLUMN agent_ids_json; PRAGMA user_version=3;",
+            )
+            .unwrap();
+        drop(store);
+        let store = SqliteStore::open(&path, secrets.clone()).unwrap();
+        assert_eq!(
+            store.get_instance(&original.id).await.unwrap().agent_ids,
+            ["claude"]
+        );
+        assert!(store.list_instances("codex").await.unwrap().is_empty());
+        assert_eq!(
+            store
+                .get_runtime(&old_plan.id)
+                .await
+                .unwrap()
+                .model_id
+                .as_deref(),
+            Some(model.id.as_str()),
+        );
+        let update = |ids: &[&str]| UpdateProviderInstance {
+            id: original.id.clone(),
+            agent_ids: Some(ids.iter().map(|id| (*id).into()).collect()),
+            name: original.name.clone(),
+            remark: None,
+            base_url: original.base_url.clone(),
+            protocol_type: original.protocol_type,
+            auth_type: original.auth_type.clone(),
+            auth_header: original.auth_header.clone(),
+            api_key: None,
+            extra_headers: None,
+            enabled: None,
+            responses_api: None,
+        };
+        let shared = store
+            .update_instance(update(&["claude", "codex"]))
+            .await
+            .unwrap();
+        assert_eq!(shared.key_ref, original.key_ref);
+        assert_eq!(store.list_all_instances().await.unwrap().len(), 1);
+        assert_eq!(
+            store.list_instances("codex").await.unwrap()[0].id,
+            original.id
+        );
+        assert_eq!(
+            store.list_models(&original.id).await.unwrap()[0].id,
+            model.id
+        );
+        let runtime = |id: &str| NewRuntime {
+            agent_id: id.into(),
+            name: "Plan".into(),
+            provider_instance_id: original.id.clone(),
+            model_id: Some(model.id.clone()),
+            role_models: Default::default(),
+            is_default: true,
+        };
+        assert!(store.create_runtime(runtime("codex")).await.is_ok());
+        assert!(store.create_runtime(runtime("gemini")).await.is_err());
+        assert!(store.update_instance(update(&["claude"])).await.is_err());
+        assert!(store
+            .get_instance(&original.id)
+            .await
+            .unwrap()
+            .serves_agent("codex"));
+    }
+
+    #[tokio::test]
     async fn delete_instance_removes_dependent_runtimes() {
         let store = store();
         store.upsert_agent(&claude_agent()).unwrap();
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "deleted-provider".into(),
                 remark: None,
@@ -3205,6 +3481,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "inst".into(),
                 remark: None,
@@ -3297,6 +3574,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "inst".into(),
                 remark: None,
@@ -3413,6 +3691,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "inst".into(),
                 remark: None,
@@ -3578,6 +3857,22 @@ mod tests {
         let logs = store.conversation_requests("codex", "one").unwrap();
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].session_id.as_deref(), Some("launcher"));
+        for (conversation, thread) in [("one", "two"), ("generated", "one")] {
+            store
+                .record_request_log(&NewRequestLog {
+                    agent_id: Some("codex".into()),
+                    session_id: Some("shared".into()),
+                    conversation_id: Some(conversation.into()),
+                    correlation_id: Some(format!("thread:{thread}")),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let logs = store.conversation_requests("codex", "one").unwrap();
+        assert_eq!(logs.len(), 2);
+        assert!(logs
+            .iter()
+            .any(|r| r.conversation_id.as_deref() == Some("generated")));
     }
 
     #[test]
@@ -3653,6 +3948,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "inst".into(),
                 remark: None,
@@ -3676,6 +3972,7 @@ mod tests {
         store
             .update_instance(UpdateProviderInstance {
                 id: instance.id.clone(),
+                agent_ids: None,
                 name: "inst".into(),
                 remark: None,
                 base_url: "https://x".into(),
@@ -3697,6 +3994,7 @@ mod tests {
         store
             .update_instance(UpdateProviderInstance {
                 id: instance.id.clone(),
+                agent_ids: None,
                 name: "inst".into(),
                 remark: None,
                 base_url: "https://x".into(),
@@ -3720,6 +4018,7 @@ mod tests {
         store
             .update_instance(UpdateProviderInstance {
                 id: instance.id.clone(),
+                agent_ids: None,
                 name: "inst".into(),
                 remark: None,
                 base_url: "https://x".into(),
@@ -4259,6 +4558,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "inst".into(),
                 remark: None,
@@ -4324,6 +4624,7 @@ mod tests {
         let instance = store
             .create_instance(NewProviderInstance {
                 agent_id: "claude".into(),
+                agent_ids: None,
                 template_id: None,
                 name: "p".into(),
                 remark: None,

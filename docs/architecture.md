@@ -29,6 +29,16 @@ policy (guardrails) -> forward -> usage -> log. See `.claude/docs/gateway.md`.
 
 ## Session center
 
+Open the session center from the main sidebar or directly from an item in the
+workbench. Its overview compares gateway usage with the previous period up
+to the same local time. Activity and resource rankings load on separate tabs.
+Usage analysis and the overview reuse the same request cache and measured
+token accounting. When the client supplies a native thread UUID, the gateway
+records it as `thread:<uuid>` in the existing correlation field so a launcher
+can serve multiple conversations without conflating their titles. The workbench checks
+monitor status at a lower rate than the live widget. The session center owns conversation history,
+search, grouping, and new conversations.
+
 The session center is its own window. It lists local conversations from the
 agents' transcripts and can continue one in two ways: by starting the official
 CLI on an idle conversation, or, when the conversation is running in a
@@ -38,6 +48,14 @@ token-protected control routes on the session's own gateway, and publishes a
 descriptor file; it ties the terminal to a conversation only by the id the
 agent itself reports. The token never reaches the web view. See
 `.claude/docs/session-center.md`.
+
+## Provider connections
+
+A connection owns one endpoint, credential reference, and model list. It can be
+assigned to several agents; runtime plans and defaults are still per agent.
+Existing connections retain their original assignments and references after
+upgrade. An agent cannot be removed from a connection while a runtime plan for
+that agent uses it.
 
 ## Dependency direction
 

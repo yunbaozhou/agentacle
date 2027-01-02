@@ -171,6 +171,8 @@ pub async fn list_provider_templates(
 #[serde(rename_all = "camelCase")]
 pub struct CreateProviderInstanceRequest {
     pub agent_id: String,
+    #[serde(default)]
+    pub agent_ids: Option<Vec<String>>,
     pub template_id: Option<String>,
     pub name: String,
     pub remark: Option<String>,
@@ -213,6 +215,7 @@ pub async fn create_provider_instance(
     };
     s.create_instance(NewProviderInstance {
         agent_id: input.agent_id,
+        agent_ids: input.agent_ids,
         template_id: input.template_id,
         name,
         remark: trim_optional(input.remark),
@@ -245,6 +248,8 @@ pub async fn create_provider_instance(
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProviderInstanceRequest {
     pub id: String,
+    #[serde(default)]
+    pub agent_ids: Option<Vec<String>>,
     pub name: String,
     pub remark: Option<String>,
     pub base_url: String,
@@ -286,6 +291,7 @@ pub async fn update_provider_instance(
     store
         .update_instance(UpdateProviderInstance {
             id: input.id,
+            agent_ids: input.agent_ids,
             name: input.name.trim().to_string(),
             remark: trim_optional(input.remark),
             base_url: input.base_url.trim().to_string(),
@@ -318,12 +324,10 @@ pub async fn delete_provider_instance(id: String) -> std::result::Result<(), Str
     let instance = store.get_instance(&id).await.map_err(stringify)?;
     let name = instance.name;
     store.delete_instance(&id).await.map_err(stringify)?;
-    if instance.agent_id == "workbuddy" {
-        let _ = store
-            .secret_store_ref()
-            .delete_secret(&crate::gateway_integration::workbuddy_ref(&id))
-            .await;
-    }
+    let _ = store
+        .secret_store_ref()
+        .delete_secret(&crate::gateway_integration::workbuddy_ref(&id))
+        .await;
     log_activity(
         &store,
         "provider.deleted",
@@ -707,7 +711,7 @@ pub(crate) async fn harness_key(
     secrets: &impl SecretStore,
     provider: &ProviderInstance,
 ) -> std::result::Result<String, &'static str> {
-    if provider.agent_id != "deepseek-harness"
+    if !provider.serves_agent("deepseek-harness")
         || !provider.enabled
         || !reqwest::Url::parse(&provider.base_url).is_ok_and(|url| {
             matches!(url.scheme(), "http" | "https")
@@ -797,7 +801,7 @@ pub async fn apply_workbuddy_models(
         .get_instance(&provider_instance_id)
         .await
         .map_err(|_| "provider")?;
-    if provider.agent_id != "workbuddy"
+    if !provider.serves_agent("workbuddy")
         || !provider.enabled
         || provider.protocol_type != ProtocolType::OpenaiCompatible
         || provider.auth_type != "api-key"
@@ -1048,7 +1052,7 @@ async fn resolve_runtime_model_id(
         return models
             .into_iter()
             .find(|m| {
-                provider.agent_id == agent_id
+                provider.serves_agent(agent_id)
                     && provider.enabled
                     && m.enabled
                     && role_models.len() == 1
@@ -1433,14 +1437,16 @@ pub async fn check_provider_disable_impact(
         .get_instance(&provider_instance_id)
         .await
         .map_err(stringify)?;
-    let all = store
-        .list_runtimes(&instance.agent_id)
-        .await
-        .map_err(stringify)?;
-    Ok(all
-        .into_iter()
-        .filter(|r| r.provider_instance_id == provider_instance_id)
-        .collect())
+    let mut affected = Vec::new();
+    for agent in instance.agent_ids {
+        let plans = store.list_runtimes(&agent).await.map_err(stringify)?;
+        affected.extend(
+            plans
+                .into_iter()
+                .filter(|r| r.provider_instance_id == provider_instance_id),
+        );
+    }
+    Ok(affected)
 }
 
 // ── Usage analytics commands ─────────────────────────────────────────────
@@ -1559,6 +1565,7 @@ mod tests {
         let p = store
             .create_instance(NewProviderInstance {
                 agent_id: agent.id,
+                agent_ids: None,
                 template_id: None,
                 name: "Local".into(),
                 remark: None,

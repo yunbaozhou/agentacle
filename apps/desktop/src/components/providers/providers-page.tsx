@@ -1,6 +1,6 @@
 import { ProviderInstanceCard } from "@/components/providers/provider-instance-card";
 import { EditProviderDrawer } from "@/components/providers/edit-provider-drawer";
-import { AgentTabs } from "@/components/common/agent-tabs";
+import { useQueries } from "@tanstack/react-query";
 import { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { CcSwitchImportButton } from "@/components/settings/cc-switch-import-card";
@@ -11,42 +11,20 @@ import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState } from "@/components/common/empty-state";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAgentsQuery } from "@/lib/query/queries";
 import {
-  useProviderInstancesQuery,
-  useProviderTemplatesQuery,
+  useAllProviderInstancesQuery,
   useV2AgentsQuery,
   useDeleteProviderInstanceMutation,
   useToggleProviderInstanceMutation,
   useCheckProviderHealthMutation,
-  useAllModelsForAgentQuery,
-  useRuntimesQuery,
+  useProviderModelsQuery,
   useCheckProviderDisableImpactQuery,
 } from "@/lib/query/v2-hooks";
-import type { ProviderInstance, ProviderHealthCheck, Runtime } from "@/lib/v2-api";
+import { v2Api, type ProviderInstance, type ProviderHealthCheck } from "@/lib/v2-api";
 
-/** Map V2 agent IDs back to V1 to look up detected version info. */
-const V2_TO_V1_AGENT_ID: Record<string, string> = {
-  claude: "claude-code",
-  codex: "codex",
-  gemini: "gemini",
-  cursor: "cursor",
-};
-
-/** Pre-computed reverse map: V1 agent ID → V2 agent ID. */
-const V1_TO_V2_AGENT_ID: Record<string, string> = Object.fromEntries(
-  Object.entries(V2_TO_V1_AGENT_ID).map(([v2, v1]) => [v1, v2])
-);
-
-/**
- * Providers page: the V2 template marketplace + the user's provider instances,
- * scoped per agent. Replaces the legacy Accounts page as the place to configure
- * how an agent reaches a model provider.
- */
 export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { initialAgentId?: string; initialAdd?: boolean; onAgentChange: (id: string) => void }) {
   const { t } = useTranslation();
-  const { data: agents, isLoading: agentsLoading } = useV2AgentsQuery();
-  const { data: v1Agents = [] } = useAgentsQuery();
+  const { data: agents = [], isLoading: agentsLoading, isError: agentsError } = useV2AgentsQuery();
   const [search,setSearch]=useState("");
   const pendingAdd=useRef(initialAdd);
   const [agentId, setAgentId] = useState<string | undefined>(initialAgentId);
@@ -58,25 +36,19 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
   const [healthTesting, setHealthTesting] = useState<Set<string>>(new Set());
   const [checkAllRunning, setCheckAllRunning] = useState(false);
   const checkAllAbortRef = useRef<AbortController | null>(null);
-  const lastCheckTimeRef = useRef<number>(0);
-  const HEALTH_CHECK_COOLDOWN = 5 * 60 * 1000; // 5 min
 
-  // Default to the first agent once loaded.
-  const activeAgentId = agentId ?? agents?.[0]?.id;
-  const activeAgent = agents?.find((a) => a.id === activeAgentId);
-
-  const {
-    data: templates,
-    isLoading: templatesLoading,
-    error: templatesError,
-  } = useProviderTemplatesQuery(activeAgentId);
-  const {
-    data: instances,
-    isLoading: instancesLoading,
-    error: instancesError, refetch,
-  } = useProviderInstancesQuery(activeAgentId);
-  const { data: modelsMap } = useAllModelsForAgentQuery(activeAgentId);
-  const { data: runtimes = [] } = useRuntimesQuery(activeAgentId);
+  const draftAgent = agents.find(a => a.id === editing?.agentId) ?? agents.find(a => a.id === agentId) ?? agents[0];
+  const templateQueries = useQueries({ queries: agents.map(agent => ({
+    queryKey: ["v2", "templates", agent.id],
+    queryFn: () => v2Api.listProviderTemplates(agent.id),
+    staleTime: 60_000,
+  })) });
+  const templates = templateQueries.flatMap(query => query.data ?? []);
+  const catalog = [...new Map(templates.map(template => [
+    JSON.stringify([template.name, template.protocolType, template.defaultBaseUrl, template.authHeader]), template,
+  ])).values()];
+  const { data: instances, isLoading: instancesLoading, error: instancesError, refetch } = useAllProviderInstancesQuery();
+  const { data: modelsMap } = useProviderModelsQuery(instances);
   const deleteInstance = useDeleteProviderInstanceMutation();
   const toggleInstance = useToggleProviderInstanceMutation();
   const checkHealth = useCheckProviderHealthMutation();
@@ -87,24 +59,13 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
     return map;
   }, [templates]);
 
-  // V2 agent ID → V1 detected version (used on the page header, not on cards).
-  const agentVersionById = useMemo(() => {
-    const map = new Map<string, string | undefined>();
-    for (const a of v1Agents) {
-      if (a.version) {
-        map.set(V1_TO_V2_AGENT_ID[a.agentId] ?? a.agentId, a.version);
-      }
-    }
-    return map;
-  }, [v1Agents]);
-
   // Sort instances: enabled first, disabled sunk to the bottom.
   const sortedInstances = useMemo(() => {
     if (!instances) return instances;
     return [...instances].sort((a, b) => Number(b.enabled) - Number(a.enabled));
   }, [instances]);
 
-  const canAdd = !!activeAgentId && !templatesLoading && !templatesError && !instancesLoading;
+  const canAdd = !!draftAgent && !templateQueries.some(query => query.isPending) && !instancesLoading;
 
   // ── Handlers ──
 
@@ -121,9 +82,9 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
   },[canAdd,handleAdd])
   const query = search.trim().toLowerCase();
   const visible = (sortedInstances ?? []).filter(instance =>
-    [instance.name, instance.remark, ...(modelsMap?.get(instance.id) ?? []).flatMap(m => [m.modelName, m.displayName])]
+    (!agentId || instance.agentIds.includes(agentId)) &&
+    [instance.name, instance.remark, ...instance.agentIds.map(id => agents.find(a => a.id === id)?.name), ...(modelsMap?.get(instance.id) ?? []).flatMap(m => [m.modelName, m.displayName])]
       .some(value => value?.toLowerCase().includes(query)));
-  const isHarness = activeAgentId === "deepseek-harness";
   const handleEdit = useCallback((instance: ProviderInstance) => {
     setEditing(instance);
     setDrawerOpen(true);
@@ -153,9 +114,10 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
   );
 
   // Fetch affected runtimes when pendingDisable is set.
-  const { data: disableRuntimes = [] } = useCheckProviderDisableImpactQuery(
-    pendingDisable?.id
+  const impact = useCheckProviderDisableImpactQuery(
+    pendingDisable?.id ?? pendingDelete?.id
   );
+  const disableRuntimes = impact.data ?? [];
 
   const handleTestConnection = useCallback(
     (instance: ProviderInstance) => {
@@ -233,7 +195,6 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
       if(checkAllAbortRef.current===controller){
         setCheckAllRunning(false);
         checkAllAbortRef.current=null;
-        lastCheckTimeRef.current=Date.now()
       }
     }
   }, [instances, checkHealth, checkAllRunning]);
@@ -245,30 +206,8 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
     };
   }, []);
 
-  // Reset health state when switching agents.
-  useEffect(() => {
-    checkAllAbortRef.current?.abort();
-    checkAllAbortRef.current=null;
-    setCheckAllRunning(false);
-    setHealthTesting(new Set());
-    setHealthMap(new Map());
-    lastCheckTimeRef.current = 0;
-  }, [activeAgentId]);
-
-  // Auto-check on page entry, but skip if recently checked (< 5 min).
-  useEffect(() => {
-    if (!instances || instances.length === 0) return;
-    if (checkAllRunning) return;
-    if (Date.now() - lastCheckTimeRef.current < HEALTH_CHECK_COOLDOWN) return;
-    // Fire and forget — handleCheckAll manages its own lifecycle.
-    handleCheckAll();
-  }, [instances, checkAllRunning, handleCheckAll]);
-
   // ── Delete confirmation data ──
-  const deleteRuntimesCount = useMemo(() => {
-    if (!pendingDelete) return 0;
-    return runtimes.filter((r) => r.providerInstanceId === pendingDelete.id).length;
-  }, [pendingDelete, runtimes]);
+  const deleteRuntimesCount = pendingDelete ? disableRuntimes.length : 0;
 
   const deleteModelsCount = useMemo(() => {
     if (!pendingDelete || !modelsMap) return 0;
@@ -277,7 +216,7 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
 
   return (
     <>
-      <PageHeader title={t("providers")} description={t(isHarness ? "harness.connections" : "providersDesc")}>
+      <PageHeader title={t("providers")}>
         <CcSwitchImportButton />
         <Button
           size="sm"
@@ -290,9 +229,9 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
         </Button>
       </PageHeader>
 
-      {templatesError && (
+      {(agentsError || templateQueries.some(query => query.isError)) && (
         <p className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {String((templatesError as Error)?.message ?? templatesError)}
+          {t("providerLibrary.catalogUnavailable")}
         </p>
       )}
 
@@ -305,21 +244,18 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
         </p>
       )}
 
-      {/* Agent selector — iOS-style segmented control */}
-      {!agentsLoading && agents && agents.length > 0 && (
-        <div className="mb-5">
-          <AgentTabs
-            agents={agents}
-            activeId={activeAgentId!}
-            onChange={id => { setAgentId(id); onAgentChange(id); setSearch(""); }}
-          />
-        </div>
-      )}
-
       {!!instances?.length && (
         <div className="rd-tools">
           <input type="search" placeholder={t("deck.findConnection")} aria-label={t("deck.findConnection")}
             value={search} onChange={e => setSearch(e.target.value)} />
+          <select aria-label={t("agents")} value={agentId ?? ""} onChange={event => {
+            const id = event.target.value;
+            setAgentId(id || undefined);
+            onAgentChange(id);
+          }}>
+            <option value="">{t("deck.allAgents")}</option>
+            {agents.map(agent => <option value={agent.id} key={agent.id}>{agent.name}</option>)}
+          </select>
           <span className="text-xs tabular-nums text-muted-foreground">{visible.length} / {instances.length}</span>
           <Button className="ml-auto" size="sm" variant="outline"
             disabled={checkAllRunning || !instances.some(i => i.enabled) || healthTesting.size > 0}
@@ -327,7 +263,7 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
             <Activity size={14} />{checkAllRunning ? t("deck.testing") : t("deck.test")}
           </Button>
           <Button size="sm" variant="ghost" className="text-primary"
-            onClick={() => navigate({page:"runtimes",scope:{agentId:activeAgentId}})}>
+            onClick={() => navigate({page:"runtimes",scope:{agentId}})}>
             {t("runtimes")}<ArrowRight size={14}/>
           </Button>
         </div>
@@ -342,7 +278,7 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
         <EmptyState
           icon={Server}
           title={t("v2NoProviders")}
-          description={t(isHarness ? "harness.connections" : "v2NoProvidersDesc")}
+          description={t("providerLibrary.description")}
           action={
             <Button
               size="sm"
@@ -358,13 +294,16 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
       ) : (
         <div className="rd-panel divide-y overflow-hidden">
           <div className="rd-connection rd-column-labels">
-            <span>{t("setup.provider")}</span><span>{t("setup.enabledModels")}</span>
+            <span>{t("v2ProviderName")}</span><span>{t("setup.enabledModels")}</span>
             <span className="text-right">{t("setup.actions")}</span>
           </div>
-{visible.length===0 && <div className="rd-empty">{t("deck.none")}<Button variant="outline" onClick={()=>setSearch("")}>{t("deck.clear")}</Button></div>}
+{visible.length===0 && <div className="rd-empty">{t("deck.none")}<Button variant="outline" onClick={()=>{
+  setSearch(""); setAgentId(undefined); onAgentChange("");
+}}>{t("deck.clear")}</Button></div>}
 {visible.map(instance=>(<ProviderInstanceCard key={instance.id}
                 instance={instance}
-                planCount={runtimes.filter(r => r.providerInstanceId === instance.id).length}
+                agents={agents.filter(agent => instance.agentIds.includes(agent.id))}
+                preferredAgent={agentId}
                 templateLogo={
                   instance.templateId
                     ? templateLogoById.get(instance.templateId)
@@ -385,8 +324,10 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
       {/* Edit drawer — renders on top of the list, keeping it mounted. */}
       <EditProviderDrawer
         open={drawerOpen}
-        agent={activeAgent ?? null}
-        templates={templates ?? []}
+        agent={draftAgent ?? null}
+        agents={agents}
+        preferredAgent={agentId}
+        templates={editing ? templates : catalog}
         editingInstance={editing}
         onClose={handleDrawerClose}
         onSaved={handleDrawerSaved}
@@ -401,15 +342,16 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
             {deleteRuntimesCount > 0 && t("v2DeleteProviderWarningRuntimes", { count: deleteRuntimesCount })}
             {" "}
             {deleteModelsCount > 0 && t("v2DeleteProviderWarningModels", { count: deleteModelsCount })}
+            <span className="block">{t("providerLibrary.sharedImpact")}</span>
             <span className="block">{t("cannotUndo")}</span>
           </>
         }
-        confirmLabel={t("delete")}
+        confirmLabel={t(impact.isFetching ? "loading" : "delete")}
         cancelLabel={t("cancel")}
         tone="danger"
         busy={deleteInstance.isPending}
         onConfirm={async () => {
-          if (!pendingDelete) return;
+          if (!pendingDelete || impact.isFetching) return;
           await deleteInstance.mutateAsync(pendingDelete.id);
           setPendingDelete(null);
         }}
@@ -422,6 +364,7 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
         title={t("v2DisableProviderTitle", { name: pendingDisable?.name ?? "" })}
         description={
           <>
+            <p>{t("providerLibrary.sharedImpact")}</p>
             {disableRuntimes.length ? (
               <>
                 {t("v2DisableProviderRuntimes", { count: disableRuntimes.length })}
@@ -432,12 +375,12 @@ export function ProvidersPage({ initialAgentId, initialAdd, onAgentChange }: { i
             ) : t("v2DisableProviderWarning")}
           </>
         }
-        confirmLabel={t("v2DisableProviderConfirm")}
+        confirmLabel={t(impact.isFetching ? "loading" : "v2DisableProviderConfirm")}
         cancelLabel={t("cancel")}
         tone="danger"
         busy={toggleInstance.isPending}
         onConfirm={async () => {
-          if (!pendingDisable) return;
+          if (!pendingDisable || impact.isFetching) return;
           await toggleInstance.mutateAsync({ id: pendingDisable.id, enabled: false });
           setPendingDisable(null);
         }}

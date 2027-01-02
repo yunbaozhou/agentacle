@@ -75,7 +75,7 @@ function MultiSelect({
           sideOffset={4}
           className="z-50 min-w-[180px] max-w-[280px] rounded-lg border bg-popover p-1.5 shadow-md animate-in fade-in-0 zoom-in-95"
         >
-          <div className="max-h-[240px] overflow-y-auto scrollbar-hidden">
+          <div className="max-h-[240px] overflow-y-auto">
             {options.length === 0 && (
               <div className="px-3 py-2 text-xs text-muted-foreground">
                 —

@@ -52,7 +52,7 @@ Open **Trace** from a chat message or filter the session log by **DeepSeek Harne
 
 Run `dsh web` once to create the default Web profile, then stop it before applying changes. The default home is `~/.dsh`. For a custom home, start Agentacle and Harness with the same absolute `DSH_HOME`.
 
-In **Model connections → DeepSeek Harness**, save a provider with its base URL, API key and models. Choose OpenAI Chat Completions, OpenAI Responses or Anthropic Messages.
+In **Provider connections → DeepSeek Harness**, save a provider with its base URL, API key and models. Choose OpenAI Chat Completions, OpenAI Responses or Anthropic Messages.
 
 - **Run plans** → **DeepSeek Harness** saves a provider and one enabled model. New chats use the project plan or default plan when available. You can override it with another plan or an individual model. The monitor lamp opens the corresponding chat.
 - **Session center** → **New session** → **DeepSeek Harness** starts a project or temporary chat. Agentacle runs `dsh headless` with a temporary profile, passes the key in the child environment and sends text through stdin. Interactive approvals are unavailable. Native JSONL history lives in `~/.agentacle/harness/sessions` and can contain sensitive project data. Follow-ups use the same working directory and session ID. Web history is separate.

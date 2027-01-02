@@ -41,8 +41,8 @@ Your agents stay the official ones. Agentacle does not ship a new agent, does no
 
 | | |
 |---|---|
-| **Model connections** | Add providers from built-in templates (DeepSeek, Bailian, Kimi, MiniMax, OpenRouter, SiliconFlow, Volcengine Ark, Anthropic) or any OpenAI-compatible / Anthropic-compatible endpoint. See [providers](docs/providers.md). |
-| **Launch plans** | Map agent roles (Sonnet / Opus / Haiku, reasoning, tools, fallback) to real models. Keep several plans per agent and switch the default in one click or per terminal. |
+| **Provider connections** | Add providers from built-in templates (DeepSeek, Bailian, Kimi, MiniMax, OpenRouter, SiliconFlow, Volcengine Ark, Anthropic) or any OpenAI-compatible / Anthropic-compatible endpoint. See [providers](docs/providers.md). |
+| **Model plans** | Map agent roles (Sonnet / Opus / Haiku, reasoning, tools, fallback) to real models. Keep several plans per agent and switch the default in one click or per terminal. |
 | **Local gateway** | Loopback-only reverse proxy with protocol translation between Anthropic Messages, OpenAI Chat Completions and OpenAI Responses, streaming included. |
 | **Zero-touch CLI routing** | `agt claude`, `agt codex`, `agt gemini` launch the official CLIs through the gateway. Optional shims make plain `claude` / `codex` / `gemini` do the same. |
 | **Usage analysis** | Token and cost breakdown by project, session, plan and provider, with per-request diagnostics and session traces. |
@@ -85,8 +85,8 @@ The installers are not code-signed yet, so Windows SmartScreen and macOS Gatekee
 
 ## Quick start
 
-1. Start Agentacle and open **Model connections**. Pick a template, paste your API key, save.
-2. Open **Launch plans**, create a plan and choose which model each role should use.
+1. Open **Agents** and choose an installed tool. Reuse an existing connection or create one under **Provider connections** and select the agents that can use it.
+2. In **Model plans**, choose the connection and model for each agent. Use **Quick setup** to prefill the first plan when only one connection and model are available. Review and save. A project override takes priority over the default for new CLI sessions.
 3. Open a new terminal and run your agent through the gateway:
 
 ```bash

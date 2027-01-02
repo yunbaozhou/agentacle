@@ -1,5 +1,7 @@
 import { navigate } from "@/lib/workbench";
 import { useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AgentLogo } from "@/components/shared/agent-logo";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,7 +17,7 @@ import { ProviderMark } from "@/components/providers/provider-icon";
 import { HealthIndicator } from "@/components/providers/health-indicator";
 import { WorkBuddyApply } from "@/components/providers/workbuddy-apply";
 import { HarnessApply } from "@/components/providers/harness-apply";
-import type { ProviderInstance, ProviderHealthCheck, Model } from "@/lib/v2-api";
+import type { ProviderInstance, ProviderHealthCheck, Model, V2Agent } from "@/lib/v2-api";
 
 interface ProviderInstanceCardProps {
   instance: ProviderInstance;
@@ -23,7 +25,8 @@ interface ProviderInstanceCardProps {
   templateLogo?: string | null;
   /** Pre-fetched models for this instance (from batch query). */
   models: Model[];
-  planCount: number;
+  agents: V2Agent[];
+  preferredAgent?: string;
   /** Health check result, if tested. */
   health: ProviderHealthCheck | null;
   /** Whether a health check is in flight. */
@@ -44,7 +47,8 @@ export function ProviderInstanceCard({
   instance,
   templateLogo,
   models,
-  planCount,
+  agents,
+  preferredAgent,
   health,
   healthTesting,
   onEdit,
@@ -57,6 +61,15 @@ export function ProviderInstanceCard({
   const enabledModels = models.filter((m) => m.enabled);
   const [expanded, setExpanded] = useState(false);
   const visibleModels = expanded ? enabledModels : enabledModels.slice(0, MAX_VISIBLE_MODELS);
+  const context = preferredAgent && instance.agentIds.includes(preferredAgent) ? preferredAgent : undefined;
+  const workbuddy = (!context || context === "workbuddy") && instance.agentIds.includes("workbuddy");
+  const harness = (!context || context === "deepseek-harness") && instance.agentIds.includes("deepseek-harness");
+  const [choosing, setChoosing] = useState(false);
+  const targets = agents.filter(agent => agent.id !== "workbuddy" && (!context || context === agent.id));
+  const createPlan = (agentId: string) => navigate({
+    page: "runtimes", scope: { agentId, providerInstanceId: instance.id }, createPlan: true,
+  });
+  const canCreate = (id: string) => instance.enabled && (id !== "deepseek-harness" || enabledModels.length > 0);
 
   return (
 <article className="rd-connection">
@@ -66,6 +79,9 @@ export function ProviderInstanceCard({
 <h3 className="truncate text-sm font-semibold" title={instance.name}>{instance.name}</h3>
 {instance.enabled?<HealthIndicator health={health} testing={healthTesting}/> : <span className="text-xs text-muted-foreground">{t("v2Disabled")}</span>}
 {instance.remark && <p className="mt-1 truncate text-xs text-muted-foreground" title={instance.remark}>{instance.remark}</p>}
+<div className="rd-provider-agents" aria-label={t("providerLibrary.agents")}>{instance.agentIds.map(id =>
+  <span key={id}>{agents.find(agent => agent.id === id)?.name ?? id}</span>
+)}</div>
 </div></div>
 <div className="min-w-0">
   <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -74,10 +90,6 @@ export function ProviderInstanceCard({
       {enabledModels.length ? t("v2ModelCount", { count: enabledModels.length }) : t("deck.noModels")}
       {!!enabledModels.length && <ChevronDown size={13} className={expanded ? "rotate-180" : ""} />}
     </button>
-    {planCount > 0 &&
-      <button className="text-primary hover:underline" onClick={() => navigate({page:"runtimes",scope:{agentId:instance.agentId}})}>
-        {t("v2RuntimeCount", { count: planCount })}
-      </button>}
   </div>
   {!!visibleModels.length && <div className="rd-model-list" data-expanded={expanded}>
     {visibleModels.map(m => <span key={m.id} title={m.modelName}>{m.displayName || m.modelName}</span>)}
@@ -85,20 +97,28 @@ export function ProviderInstanceCard({
   </div>}
 </div>
 <div className="flex items-center gap-1">
-{instance.agentId === "workbuddy" ? (
-  <WorkBuddyApply instance={instance} models={enabledModels} />
-) : instance.agentId === "deepseek-harness" ? (
-  <>
-    <Button variant="ghost" size="icon" className="size-8" disabled={!instance.enabled || !enabledModels.length}
-      aria-label={t("v2AddRuntime")} title={t("v2AddRuntime")}
-      onClick={() => navigate({page:"runtimes",scope:{agentId:instance.agentId,providerInstanceId:instance.id},createPlan:true})}>
-      <Plus size={15}/>
-    </Button>
-    <HarnessApply instance={instance} models={enabledModels} />
-  </>
-) : (
-  <Button variant="outline" size="sm" disabled={!instance.enabled} onClick={()=>navigate({page:"runtimes",scope:{agentId:instance.agentId,providerInstanceId:instance.id},createPlan:true})}><Plus size={14}/>{t("v2AddRuntime")}</Button>
+{workbuddy && <WorkBuddyApply instance={instance} models={enabledModels} />}
+{harness && <HarnessApply instance={instance} models={enabledModels} />}
+{targets.length > 0 && (
+  <Button variant="ghost" size="sm" className="text-primary" disabled={!targets.some(a => canCreate(a.id))}
+    onClick={() => targets.length === 1 ? createPlan(targets[0].id) : setChoosing(true)}>
+    <Plus size={14} />{t("v2AddRuntime")}
+  </Button>
 )}
+{choosing && <Dialog open onOpenChange={setChoosing}>
+  <DialogContent className="max-w-sm">
+    <DialogHeader>
+      <DialogTitle>{t("v2AddRuntime")}</DialogTitle>
+      <DialogDescription>{instance.name} · {t("providerLibrary.agents")}</DialogDescription>
+    </DialogHeader>
+    {targets.map(agent => (
+      <Button key={agent.id} variant="outline" className="justify-start"
+        disabled={!canCreate(agent.id)} onClick={() => createPlan(agent.id)}>
+        <AgentLogo agentId={agent.id} name={agent.name} className="size-5" />{agent.name}
+      </Button>
+    ))}
+  </DialogContent>
+</Dialog>}
 <SwitchPrimitives.Root
           checked={instance.enabled}
           onCheckedChange={(checked) => onToggleEnabled(instance, checked)}

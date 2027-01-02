@@ -531,8 +531,14 @@ pub async fn monitor_snapshot() -> Result<MonitorSnapshot, String> {
                 ..Default::default()
             });
             project.logs.push(log);
-            if let Some(session_id) = log.conversation_id.as_ref().or(log.session_id.as_ref()) {
-                project.session_ids.insert(session_id.clone());
+            if let Some(session_id) = log
+                .correlation_id
+                .as_deref()
+                .and_then(|id| id.strip_prefix("thread:"))
+                .or(log.conversation_id.as_deref())
+                .or(log.session_id.as_deref())
+            {
+                project.session_ids.insert(session_id.to_owned());
             }
         }
 
@@ -1001,23 +1007,57 @@ pub(crate) fn workbench_sessions(
 
     // Keep the latest lifecycle event per conversation, even when another
     // conversation in this repository has a more recent event.
+    #[cfg(windows)]
+    let codex_paths: HashMap<_, _> = local
+        .iter()
+        .filter(|s| s.activity.agent_id == "codex")
+        .map(|s| {
+            let path = &s.activity.project_path;
+            (
+                (
+                    s.activity.session_id.as_str(),
+                    normalize_project_key(&path.to_string_lossy().replace('/', "\\")),
+                ),
+                path,
+            )
+        })
+        .collect();
     let mut latest = HashMap::new();
     for activity in activities.iter().filter(|s| s.agent_id == agent_id) {
-        let key = (&activity.project_path, &activity.session_id);
+        #[cfg(windows)]
+        let path = if agent_id == "codex" {
+            // Codex hooks and the transcript can spell the same Windows
+            // directory differently. Keep the inventory's path for targeting.
+            codex_paths
+                .get(&(
+                    activity.session_id.as_str(),
+                    normalize_project_key(
+                        &activity.project_path.to_string_lossy().replace('/', "\\"),
+                    ),
+                ))
+                .copied()
+                .unwrap_or(&activity.project_path)
+        } else {
+            &activity.project_path
+        };
+        #[cfg(not(windows))]
+        let path = &activity.project_path;
+        let key = (path, &activity.session_id);
         let current = latest.entry(key).or_insert(activity);
         if activity.last_activity_at >= current.last_activity_at {
             *current = activity;
         }
     }
     let mut rows = Vec::new();
-    for activity in latest.into_values() {
+    for ((path, _), activity) in latest {
         let age = (now - activity.last_activity_at).num_seconds().max(0);
         let Some(status) = classify_session_status(activity.state, &activity.phase, age) else {
             continue;
         };
         let mut row = WorkbenchSession {
             agent_id: agent_id.to_owned(),
-            project_id: activity.project_path.to_string_lossy().into_owned(),
+            project_id: path.to_string_lossy().into_owned(),
+            trace_project_id: crate::workbench::project_key(path),
             session_id: activity.session_id.clone(),
             title: None,
             health: status.health,
@@ -1030,7 +1070,7 @@ pub(crate) fn workbench_sessions(
         };
         if let Some(source) = local.iter().find(|s| {
             s.activity.agent_id == agent_id
-                && s.activity.project_path == activity.project_path
+                && s.activity.project_path.as_path() == path.as_path()
                 && s.activity.session_id == activity.session_id
         }) {
             row.title = source.title.clone();
@@ -1055,7 +1095,12 @@ pub(crate) fn workbench_sessions(
         let key = normalize_project_key(project);
         if let Some(row) = rows.iter_mut().find(|row| {
             normalize_project_key(&row.project_id) == key
-                && log.conversation_id.as_ref() == Some(&row.session_id)
+                && log
+                    .correlation_id
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("thread:"))
+                    .or(log.conversation_id.as_deref())
+                    == Some(row.session_id.as_str())
         }) {
             if row.terminal.is_none() {
                 row.terminal = Some(id.to_owned());
@@ -1068,6 +1113,7 @@ pub(crate) fn workbench_sessions(
             rows.push(WorkbenchSession {
                 agent_id: agent_id.to_owned(),
                 project_id: project.clone(),
+                trace_project_id: crate::workbench::project_key(std::path::Path::new(project)),
                 session_id: id.to_owned(),
                 title: None,
                 health: status.health,

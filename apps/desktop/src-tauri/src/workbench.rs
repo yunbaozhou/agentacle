@@ -76,6 +76,7 @@ pub enum SessionAction {
 pub struct WorkbenchSession {
     pub agent_id: String,
     pub project_id: String,
+    pub trace_project_id: String,
     pub session_id: String,
     pub title: Option<String>,
     pub health: &'static str,
@@ -145,7 +146,14 @@ pub(crate) fn load_session_titles(
             continue;
         };
         let _ = db.busy_timeout(Duration::ZERO);
-        let Ok(mut statement) = db.prepare(sql) else {
+        let statement = db.prepare(sql).or_else(|error| {
+            if agent == "codex" {
+                db.prepare("SELECT title FROM threads WHERE id = ?1")
+            } else {
+                Err(error)
+            }
+        });
+        let Ok(mut statement) = statement else {
             continue;
         };
         for session in sessions.iter_mut().filter(|s| s.activity.agent_id == agent) {
@@ -345,6 +353,7 @@ pub struct TraceEntry {
     session_id: String,
     title: Option<String>,
     last_activity_at: String,
+    completed: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -375,6 +384,7 @@ pub async fn session_trace(
                         session_id: s.activity.session_id,
                         title: s.title,
                         last_activity_at: s.activity.last_activity_at.to_rfc3339(),
+                        completed: s.activity.state == agentacle_core::AgentSessionState::Completed,
                     })
                     .collect(),
             ));
@@ -408,7 +418,7 @@ fn harness_is_available_for_local_trace_without_gateway_logs() {
     assert!(!supports_local_trace("deepseek"));
 }
 
-fn project_key(path: &std::path::Path) -> String {
+pub(crate) fn project_key(path: &std::path::Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hasher);
